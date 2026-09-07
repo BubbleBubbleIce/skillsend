@@ -116,7 +116,7 @@ hub（git repo，唯一真源）          target 目录（只放链接）
 | `f` | 过时检查：逐个 fetch，显示 ahead/behind | Hub |
 | `g` | 输入 GitHub/Git URL，clone 并导入 skill | Hub |
 
-所有网络操作异步执行，失败内联提示，不会阻塞或崩溃面板；离线时浏览、切换、收编照常可用。
+所有网络操作异步执行，失败内联提示，不会阻塞或崩溃面板；离线时浏览、切换、收编照常可用。面板会监听 Hub 与 Target 目录，在文件、目录或链接发生变化后自动重扫；仍可用 `r` 手动重扫。后台操作进行时会忽略其他操作键，保留 `q` / `ctrl+c` 退出，完成后恢复操作。
 
 更新前后的差异会保持未提交状态，由你审阅后再 `c` 提交 —— 更新只负责把上游内容搬到位。
 
@@ -148,6 +148,15 @@ SKILLSEND_FLAVOR=macchiato skillsend   # latte | frappe | macchiato | mocha
 4. 更新只做 fast-forward：本地有改动的第三方 skill 跳过并提示，绝不 merge、绝不丢弃改动。
 5. 上游内容更新采用「物化到暂存目录 → 原子交换」，失败即回滚，绝不先删后建。
 6. Git clone 先落到 hub 内的暂存目录；只导入根目录或直接子目录含 `SKILL.md` 的仓库，导入时剥离内层 `.git` 并记录 upstream。
+
+### 同名冲突
+
+hub 是唯一真源、target 只放链接，所以同名冲突的定义是：target 里有一个**解析不进 hub** 的同名外部条目，与 hub skill 撞名。工具绝不覆盖任何非 hub 链接（一律 `ErrConflict` 并内联报错），冲突只标记、不代你裁决。分两种情况：
+
+- **外部链接占名**（Targets 视图 `◌`）：此情况不打 ⚠（冲突标记只打在外部实体目录上），在 Skills 视图按 `space` 启用时才会报 `ErrConflict`。处理：Targets 视图选中该条目按 `x` 删除链接（逐个确认，只删链接、不动它指向的内容），再回 Skills 视图 `space` 启用 hub 版本。
+- **外部实体目录占名**（Targets 视图 `▣` + `⚠ conflict`）：`space` / `x` / `a` 全部拒绝——收编也会因 hub 已有同名 skill 而失败（`ErrConflict`），必须显式裁决：
+  - 留 hub 版本：手动删除或移走外部目录（如 `rm -rf ~/.agents/skills/<name>`，或先 `mv` 到别处备份），再回面板 `space` 启用；
+  - 留外部版本：把 hub 里的同名 skill 改名或删掉，再回 Targets 视图 `a` 收编——外部目录移入 hub、原位建直链，若它本在 git 仓库中，upstream 来源也会记入 `skillsend.toml`。
 
 ## 开发
 

@@ -22,7 +22,7 @@
 ## 实现机制（2026-08-28 代码评审后固化）
 
 - 第三方 skill 以**普通目录**存于 hub，由 hub 仓库版本化；收编时剥离嵌套 `.git`（否则 hub 只会记录 gitlink，破坏唯一真源）。
-- `skillsend.toml` 每条记录含 `source` / `ref` / `path` / `synced` / `tree`：`synced` 是上游 commit sha（供 ahead/behind 统计），`tree` 是本地目录的**内容签名**（确定性哈希，忽略 `.git` 与 `.DS_Store`）。
-- 「本地是否有改动」= 当前签名 ≠ 记录签名。同时覆盖已提交与未提交改动，且不依赖在 hub 仓库中 diff 上游对象（上游 sha 在 hub 的对象库里不存在，直接 diff 不可行）。
+- `skillsend.toml` 每条记录含 `source` / `ref` / `path` / `synced` / `tree`：`synced` 是上游 commit sha（供 ahead/behind 统计），`tree` 是该上游 commit 中 skill 目录的**内容签名**（确定性哈希，忽略 `.git` 与 `.DS_Store`）。
+- 「本地是否有改动」= 当前签名 ≠ `synced` 对应的上游快照签名。同时覆盖已提交与未提交改动，且不依赖在 hub 仓库中 diff 上游对象（上游 sha 在 hub 的对象库里不存在，直接 diff 不可行）。旧版本可能把本地目录签名写入 `tree`，更新时会按 `synced` 快照重新校正它。
 - 更新 = 把上游树物化到暂存目录 → 与当前目录原子交换（失败即回滚），绝不先删后建；完成后改动保持未提交，由用户审阅并提交。`path` 字段支持上游为集合仓库（skill 位于其子目录）。
-- `e` 新增上游且无 `synced` 时，首次更新通过对比本地与上游树的签名建立基线：一致则采纳该上游 head 为基线，不一致视为本地改动拒绝。
+- `e` 新增上游且无 `synced` 时，首次更新通过对比本地与上游树的签名建立基线：一致则采纳该上游 head 为基线，不一致视为本地改动拒绝。已有 `synced` 的更新还要通过 `merge-base --is-ancestor` 检查，拒绝上游回退或重写历史。

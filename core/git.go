@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -152,18 +153,26 @@ func HeadSha(dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// HasLocalChanges reports whether a skill directory's current content signature
-// differs from the synced snapshot recorded in the manifest. Covers both
-// uncommitted and committed local changes.
-func HasLocalChanges(hub, rel string, meta SkillMeta) (bool, error) {
-	if meta.Tree == "" {
-		return true, nil // no baseline recorded — treat as unknown/diverged
+// HasLocalChanges reports whether a skill directory's current content differs
+// from the upstream commit recorded in Synced. The upstream snapshot is used
+// instead of Tree so records created by older versions cannot turn local edits
+// into an apparently clean baseline.
+func HasLocalChanges(hub, rel string, meta SkillMeta, cacheDir string) (bool, error) {
+	if meta.Tree == "" || meta.Synced == "" {
+		return true, nil // no usable baseline recorded — treat as unknown/diverged
 	}
-	sig, err := DirSignature(filepath.Join(hub, filepath.FromSlash(rel)))
+	baseline, exists, err := upstreamTreeSignature(cacheDir, meta.Synced, meta.Path)
 	if err != nil {
 		return false, err
 	}
-	return sig != meta.Tree, nil
+	if !exists {
+		return false, fmtErr("upstream has no directory %q at %s", meta.Path, head7(meta.Synced))
+	}
+	local, err := DirSignature(filepath.Join(hub, filepath.FromSlash(rel)))
+	if err != nil {
+		return false, err
+	}
+	return local != baseline, nil
 }
 
 func cacheRoot() (string, error) {
@@ -214,6 +223,28 @@ func resolveUpstreamHead(cacheDir, ref string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// requireFastForward verifies that head descends from synced. A direct
+// ancestry check keeps update semantics explicit and avoids relying on the
+// wording or exit status formatting of a higher-level git command.
+func requireFastForward(repoDir, synced, head string) error {
+	cmd := exec.Command("git", "-C", repoDir, "merge-base", "--is-ancestor", synced, head)
+	var errOut bytes.Buffer
+	cmd.Stderr = &errOut
+	if err := cmd.Run(); err == nil {
+		return nil
+	} else {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return ErrNonFastForward
+		}
+		msg := strings.TrimSpace(errOut.String())
+		if msg != "" {
+			return fmtErr("check upstream history: %s", msg)
+		}
+		return fmtErr("check upstream history: %w", err)
+	}
+}
+
 // BehindCount counts upstream commits since the synced snapshot; -1 when unknown
 // (e.g. the cached clone predates the synced sha).
 func BehindCount(cacheDir, synced, head string) int {
@@ -245,21 +276,24 @@ func UpdateUpstreamSkill(hub, rel string, meta SkillMeta) (SkillMeta, error) {
 		return meta, ErrNoBaseline
 	}
 	skillDir := filepath.Join(hub, filepath.FromSlash(rel))
+	cacheDir, err := EnsureBareClone(meta.Source)
+	if err != nil {
+		return meta, err
+	}
+	head, err := resolveUpstreamHead(cacheDir, meta.Ref)
+	if err != nil {
+		return meta, err
+	}
 	if meta.Synced == "" {
 		// Upstream recorded without a synced sha (e.g. added via `e`): establish
 		// the baseline by comparing content signatures. Equal → adopt the
 		// upstream head as baseline; different → treat as diverged local work.
-		cacheDir, err := EnsureBareClone(meta.Source)
+		sig, exists, err := upstreamTreeSignature(cacheDir, head, meta.Path)
 		if err != nil {
 			return meta, err
 		}
-		head, err := resolveUpstreamHead(cacheDir, meta.Ref)
-		if err != nil {
-			return meta, err
-		}
-		sig, err := signatureOfUpstreamTree(cacheDir, head, meta.Path)
-		if err != nil {
-			return meta, err
+		if !exists {
+			return meta, fmtErr("upstream has no directory %q at %s", meta.Path, head7(head))
 		}
 		local, err := DirSignature(skillDir)
 		if err != nil {
@@ -269,26 +303,32 @@ func UpdateUpstreamSkill(hub, rel string, meta SkillMeta) (SkillMeta, error) {
 			return meta, ErrDiverged
 		}
 		meta.Synced = head
+		meta.Tree = sig
 		return meta, nil
 	}
 
-	diverged, err := HasLocalChanges(hub, rel, meta)
+	// Compare against the actual upstream snapshot named by Synced. This also
+	// repairs Tree for records written before the baseline bug was fixed.
+	baseline, exists, err := upstreamTreeSignature(cacheDir, meta.Synced, meta.Path)
 	if err != nil {
 		return meta, err
 	}
-	if diverged {
+	if !exists {
+		return meta, fmtErr("upstream has no directory %q at %s", meta.Path, head7(meta.Synced))
+	}
+	local, err := DirSignature(skillDir)
+	if err != nil {
+		return meta, err
+	}
+	if local != baseline {
 		return meta, ErrDiverged
 	}
-	cacheDir, err := EnsureBareClone(meta.Source)
-	if err != nil {
-		return meta, err
-	}
-	head, err := resolveUpstreamHead(cacheDir, meta.Ref)
-	if err != nil {
-		return meta, err
-	}
+	meta.Tree = baseline
 	if head == meta.Synced {
-		return meta, nil // already up to date
+		return meta, nil // already up to date (and possibly Tree was repaired)
+	}
+	if err := requireFastForward(cacheDir, meta.Synced, head); err != nil {
+		return meta, err
 	}
 
 	// Materialize the replacement into staging first — nothing is touched
@@ -330,6 +370,23 @@ func UpdateUpstreamSkill(hub, rel string, meta SkillMeta) (SkillMeta, error) {
 	meta.Synced = head
 	meta.Tree = sig
 	return meta, nil
+}
+
+// upstreamTreeSignature returns the content signature of a directory at an
+// upstream commit. exists is false when a non-empty sub path is absent from
+// that commit; this is a valid state during adoption of an untracked skill.
+func upstreamTreeSignature(repoDir, sha, sub string) (signature string, exists bool, err error) {
+	if _, err := runGit(repoDir, "cat-file", "-e", sha+"^{commit}"); err != nil {
+		return "", false, err
+	}
+	if sub != "" {
+		out, err := runGit(repoDir, "cat-file", "-t", sha+":"+sub)
+		if err != nil || strings.TrimSpace(out) != "tree" {
+			return "", false, nil
+		}
+	}
+	signature, err = signatureOfUpstreamTree(repoDir, sha, sub)
+	return signature, true, err
 }
 
 // signatureOfUpstreamTree materializes an upstream tree into a temp dir and
@@ -483,7 +540,7 @@ func CheckStaleness(hub string, m *Manifest) []Staleness {
 		}
 		st.Behind = BehindCount(cacheDir, meta.Synced, head)
 		st.UpToDate = head == meta.Synced
-		diverged, err := HasLocalChanges(hub, skill, meta)
+		diverged, err := HasLocalChanges(hub, skill, meta, cacheDir)
 		if err != nil {
 			st.Err = err
 		}

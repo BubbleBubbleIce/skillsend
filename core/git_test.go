@@ -90,8 +90,9 @@ func fixture(t *testing.T) (upstream, hub string, m *Manifest) {
 	upstream = filepath.Join(base, "upstream")
 	hub = filepath.Join(base, "hub")
 	initRepo(t, upstream)
-	sha := commitFile(t, upstream, "grilling/SKILL.md", "---\nname: grilling\n---\nv1", "s1")
+	commitFile(t, upstream, "grilling/SKILL.md", "---\nname: grilling\n---\nv1", "s1")
 	commitFile(t, upstream, "grilling/extra.txt", "e", "s1b")
+	sha := strings.TrimSpace(gitCmd(t, upstream, "rev-parse", "HEAD"))
 
 	initRepo(t, hub)
 	writeFile(t, filepath.Join(hub, "grilling/SKILL.md"), "---\nname: grilling\n---\nv1")
@@ -148,6 +149,41 @@ func TestUpdateUpstreamSkill(t *testing.T) {
 	}
 }
 
+func TestUpdateUpstreamSkillRejectsNonFastForward(t *testing.T) {
+	upstream, hub, m := fixture(t)
+	old := m.Skills["grilling"]
+	if _, err := EnsureBareClone(upstream); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rewrite the upstream branch after its old commit is already cached. The
+	// old snapshot remains available for the ancestry check, but the new head
+	// is unrelated to it.
+	gitCmd(t, upstream, "checkout", "--orphan", "rewritten")
+	gitCmd(t, upstream, "rm", "-rf", ".")
+	commitFile(t, upstream, "grilling/SKILL.md", "rewritten", "rewrite")
+	gitCmd(t, upstream, "branch", "-M", "main")
+
+	if _, err := UpdateUpstreamSkill(hub, "grilling", old); !errors.Is(err, ErrNonFastForward) {
+		t.Fatalf("want ErrNonFastForward, got %v", err)
+	}
+	if got := readSkillFile(t, hub, "grilling", "SKILL.md"); !strings.Contains(got, "v1") {
+		t.Fatalf("non-fast-forward update changed local content: %q", got)
+	}
+}
+
+func TestUpdateUpstreamSkillRejectsLegacyLocalTree(t *testing.T) {
+	upstream, hub, m := fixture(t)
+	meta := m.Skills["grilling"]
+	writeFile(t, filepath.Join(hub, "grilling", "SKILL.md"), "local edit")
+	meta.Tree, _ = DirSignature(filepath.Join(hub, "grilling")) // legacy Adopt recorded this value
+	commitFile(t, upstream, "grilling/SKILL.md", "v2", "advance")
+
+	if _, err := UpdateUpstreamSkill(hub, "grilling", meta); !errors.Is(err, ErrDiverged) {
+		t.Fatalf("want ErrDiverged for legacy local Tree, got %v", err)
+	}
+}
+
 func TestUpdateUpstreamSkillRefusesDivergence(t *testing.T) {
 	_, hub, m := fixture(t)
 	base := filepath.Dir(hub)
@@ -156,6 +192,9 @@ func TestUpdateUpstreamSkillRefusesDivergence(t *testing.T) {
 	up2 := filepath.Join(base, "up2")
 	initRepo(t, up2)
 	sha := commitFile(t, up2, "grilling/SKILL.md", "---\nv1", "a")
+	if err := os.Remove(filepath.Join(hub, "grilling", "extra.txt")); err != nil {
+		t.Fatal(err)
+	}
 	sig, err := DirSignature(filepath.Join(hub, "grilling"))
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +207,7 @@ func TestUpdateUpstreamSkillRefusesDivergence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Skills["grilling"] = SkillMeta{Source: up2, Synced: sha, Tree: sig}
+	m.Skills["grilling"] = SkillMeta{Source: up2, Path: "grilling", Synced: sha, Tree: sig}
 
 	// committed local change
 	commitFile(t, hub, "grilling/SKILL.md", "---\nlocal edit", "my change")
@@ -239,7 +278,8 @@ func TestUpdateUpstreamSkillEstablishesBaseline(t *testing.T) {
 }
 
 func TestCheckStaleness(t *testing.T) {
-	_, hub, m := fixture(t)
+	upstream, hub, m := fixture(t)
+	commitFile(t, upstream, "grilling/future.txt", "future", "s2")
 	sts := CheckStaleness(hub, m)
 	if len(sts) != 1 {
 		t.Fatalf("want 1 staleness, got %d", len(sts))

@@ -257,6 +257,64 @@ func TestAdopt(t *testing.T) {
 	}
 }
 
+func TestAdoptUsesUpstreamSnapshotAsBaseline(t *testing.T) {
+	base := t.TempDir()
+	origin := filepath.Join(base, "origin.git")
+	if _, err := runGit("", "init", "--bare", origin); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(base, "work")
+	if _, err := runGit("", "clone", origin, src); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, src, "config", "user.email", "t@e.com")
+	gitCmd(t, src, "config", "user.name", "t")
+	commitFile(t, src, "SKILL.md", "v1", "initial")
+	gitCmd(t, src, "push", "origin", "HEAD")
+	writeFile(t, filepath.Join(src, "SKILL.md"), "local edit")
+
+	hub := filepath.Join(base, "hub")
+	if err := os.MkdirAll(hub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadManifest(hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := Adopt(src, hub, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expectedDir := filepath.Join(base, "expected")
+	writeFile(t, filepath.Join(expectedDir, "SKILL.md"), "v1")
+	expected, err := DirSignature(expectedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Tree != expected {
+		t.Fatalf("Tree = %q, want upstream snapshot %q", meta.Tree, expected)
+	}
+
+	CacheRootOverride = filepath.Join(base, "cache")
+	t.Cleanup(func() { CacheRootOverride = "" })
+	updater := filepath.Join(base, "updater")
+	if _, err := runGit("", "clone", origin, updater); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, updater, "config", "user.email", "t@e.com")
+	gitCmd(t, updater, "config", "user.name", "t")
+	commitFile(t, updater, "SKILL.md", "v2", "advance")
+	gitCmd(t, updater, "push", "origin", "HEAD")
+
+	if _, err := UpdateUpstreamSkill(hub, "work", meta); !errors.Is(err, ErrDiverged) {
+		t.Fatalf("want ErrDiverged after adopting local edits, got %v", err)
+	}
+	if got := readSkillFile(t, hub, "work", "SKILL.md"); got != "local edit" {
+		t.Fatalf("adopted local edit was overwritten: %q", got)
+	}
+}
+
 func TestAdoptFromCollectionRepo(t *testing.T) {
 	base := t.TempDir()
 	hub := filepath.Join(base, "skills")

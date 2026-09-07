@@ -34,9 +34,21 @@ func Adopt(srcPath, hub string, m *Manifest) (SkillMeta, error) {
 	}
 
 	// Capture provenance before moving: origin repo + the skill's path inside it.
-	_, meta, err := upstreamProvenance(src)
+	// The baseline must describe the upstream commit, rather than the current
+	// working tree, because the directory may contain local edits at adoption
+	// time.
+	root, meta, err := upstreamProvenance(src)
 	if err != nil {
 		return SkillMeta{}, err
+	}
+	if meta.Source != "" && meta.Synced != "" {
+		sig, exists, err := upstreamTreeSignature(root, meta.Synced, meta.Path)
+		if err != nil {
+			return SkillMeta{}, err
+		}
+		if exists {
+			meta.Tree = sig
+		}
 	}
 
 	if err := os.Rename(src, dest); err != nil {
@@ -59,11 +71,6 @@ func Adopt(srcPath, hub string, m *Manifest) (SkillMeta, error) {
 	}
 
 	if meta.Source != "" {
-		sig, err := DirSignature(dest)
-		if err != nil {
-			return SkillMeta{}, err
-		}
-		meta.Tree = sig
 		m.Set(leaf, meta)
 		if err := m.Save(hub); err != nil {
 			return meta, err

@@ -8,6 +8,9 @@ var (
 	ErrDiverged = errors.New("skill has local changes; refusing to overwrite")
 	// ErrNoBaseline means no synced snapshot is recorded for the skill.
 	ErrNoBaseline = errors.New("no synced baseline recorded for this skill")
+	// ErrNonFastForward means the upstream head is not a descendant of the
+	// snapshot currently recorded for the skill.
+	ErrNonFastForward = errors.New("upstream history is not a fast-forward")
 	// ErrConflict means the destination is occupied by something the tool must not touch.
 	ErrConflict = errors.New("destination exists and is not a hub link")
 	// ErrNotLink means the path is a real directory or file, never a link.

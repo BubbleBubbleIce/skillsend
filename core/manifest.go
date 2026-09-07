@@ -17,9 +17,9 @@ type Manifest struct {
 // SkillMeta is the upstream record for one skill, keyed by leaf name.
 // Path is the skill's subdirectory inside the upstream repo ("" = repo root) —
 // upstream repos are often collections. Tree is the content signature (see
-// DirSignature) of the skill directory as it was when last synced with the
-// upstream snapshot Synced; comparing the current signature against it detects
-// local divergence without needing the upstream's objects locally.
+// DirSignature) of the upstream skill tree at the snapshot Synced. Update
+// verifies the current directory against that upstream snapshot, so Tree also
+// remains repairable for records written by older versions.
 type SkillMeta struct {
 	Source string `toml:"source"`
 	Ref    string `toml:"ref,omitempty"`

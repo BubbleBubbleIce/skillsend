@@ -36,6 +36,7 @@ type Model struct {
 	hub     string
 	targets []string
 	state   *core.State
+	watcher *hubWatcher
 	width   int
 	height  int
 
@@ -69,7 +70,10 @@ type Model struct {
 	status string
 	errMsg string
 	busy   bool
-	help   bool
+	// refreshPending records a filesystem event that arrived while another
+	// scan or user operation was still running.
+	refreshPending bool
+	help           bool
 }
 
 type confirmRequest struct {
@@ -96,6 +100,7 @@ func New(state *core.State, targets []string) Model {
 		hub:           state.Hub,
 		targets:       targets,
 		state:         state,
+		watcher:       newHubWatcher(state.Hub, targets),
 		filter:        fi,
 		commitInput:   ci,
 		cloneInput:    gi,
@@ -105,7 +110,12 @@ func New(state *core.State, targets []string) Model {
 }
 
 // Init implements tea.Model.
-func (m Model) Init() tea.Cmd { return nil }
+func (m Model) Init() tea.Cmd {
+	if m.watcher == nil {
+		return nil
+	}
+	return m.watcher.cmd()
+}
 
 // themedInputs paints the text inputs with the active palette. They
 // live on the model, so a runtime flavor switch is picked up here — on the
@@ -125,6 +135,13 @@ func refreshCmd(hub string, targets []string) tea.Cmd {
 	}
 }
 
+func (m Model) watchCmd() tea.Cmd {
+	if m.watcher == nil {
+		return nil
+	}
+	return m.watcher.cmd()
+}
+
 // Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -137,18 +154,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.staleness != nil {
 			m.staleness = msg.staleness
 		}
+		if msg.state != nil {
+			m.state = msg.state
+			m.hub = msg.state.Hub
+		}
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
 		} else {
 			m.errMsg = ""
-			if msg.state != nil {
-				m.state = msg.state
-				m.hub = msg.state.Hub
-			}
 		}
 		if msg.status != "" {
 			m.status = msg.status
 		}
+		if m.refreshPending {
+			m.refreshPending = false
+			m.busy = true
+			return m, refreshCmd(m.hub, m.targets)
+		}
+		return m, nil
+
+	case hubChangedMsg:
+		watchCmd := m.watchCmd()
+		if m.busy {
+			m.refreshPending = true
+			return m, watchCmd
+		}
+		m.busy = true
+		return m, tea.Batch(watchCmd, refreshCmd(m.hub, m.targets))
+
+	case hubWatchErrorMsg:
+		m.errMsg = "file watcher: " + msg.err.Error()
+		return m, retryWatchCmd()
+
+	case hubWatchRetryMsg:
+		return m, m.watchCmd()
+
+	case hubWatchClosedMsg:
 		return m, nil
 
 	case statusMsg:
@@ -156,11 +197,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		if m.help {
-			m.help = false
-			if msg.String() == "ctrl+c" {
+		// A single long-running operation owns the model until its result
+		// arrives. Keep an explicit quit path, but do not let other keys start
+		// another filesystem or Git operation while it is running.
+		if msg.String() == "ctrl+c" {
+			m.stopWatcher()
+			return m, tea.Quit
+		}
+		if m.busy {
+			if msg.String() == "q" && m.confirm == nil && !m.commitActive &&
+				!m.cloneActive && !m.upstreamActive && !m.filtering && !m.help {
+				m.stopWatcher()
 				return m, tea.Quit
 			}
+			return m, nil
+		}
+		if m.help {
+			m.help = false
 			return m, nil
 		}
 		if m.confirm != nil {
@@ -186,6 +239,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) updateGlobal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c", "q":
+		m.stopWatcher()
 		return m, tea.Quit
 	case "?":
 		m.help = true
@@ -215,6 +269,12 @@ func (m Model) updateGlobal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateHub(msg)
 	}
 	return m, nil
+}
+
+func (m Model) stopWatcher() {
+	if m.watcher != nil {
+		m.watcher.close()
+	}
 }
 
 // --- skills view ---
@@ -329,6 +389,7 @@ func (m Model) openEditor() (tea.Model, tea.Cmd) {
 	} else {
 		cmd = exec.Command("open", dir) // reveal in Finder on macOS
 	}
+	m.busy = true
 	return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
 		if err != nil {
 			return opResultMsg{err: err}
@@ -375,10 +436,16 @@ func (m Model) updateUpstreamInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if err != nil {
 				return opResultMsg{err: err}
 			}
+			old, existed := manifest.Get(sk.Name)
+			if newURL != "" && existed && strings.TrimSpace(old.Source) == newURL {
+				return opResultMsg{status: "upstream unchanged for " + sk.Name}
+			}
 			if newURL == "" {
+				if !existed {
+					return opResultMsg{status: "upstream already clear for " + sk.Name}
+				}
 				manifest.Remove(sk.Name)
 			} else {
-				old, _ := manifest.Get(sk.Name)
 				old.Source = newURL
 				// A new URL implies an unknown upstream layout and ref: drop any
 				// stale Path/Ref/Synced and re-baseline on the current content so
@@ -386,11 +453,11 @@ func (m Model) updateUpstreamInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				old.Path = ""
 				old.Ref = ""
 				old.Synced = ""
-				if sig, serr := core.DirSignature(filepath.Join(hub, filepath.FromSlash(sk.Rel))); serr == nil {
-					old.Tree = sig
-				} else {
-					old.Tree = ""
+				sig, serr := core.DirSignature(filepath.Join(hub, filepath.FromSlash(sk.Rel)))
+				if serr != nil {
+					return opResultMsg{err: serr}
 				}
+				old.Tree = sig
 				manifest.Set(sk.Name, old)
 			}
 			if err := manifest.Save(hub); err != nil {
@@ -440,12 +507,17 @@ func (m Model) updateAll() (tea.Model, tea.Cmd) {
 				report = append(report, name+": skipped (local changes)")
 			case errors.Is(err, core.ErrNoBaseline):
 				report = append(report, name+": skipped (no baseline)")
+			case errors.Is(err, core.ErrNonFastForward):
+				report = append(report, name+": skipped (upstream is not a fast-forward)")
 			case err != nil:
 				report = append(report, name+": "+err.Error())
 				if firstErr == nil {
 					firstErr = err
 				}
+			case newMeta == meta:
+				report = append(report, name+": up to date")
 			case newMeta.Synced == meta.Synced:
+				manifest.Set(name, newMeta)
 				report = append(report, name+": up to date")
 			default:
 				manifest.Set(name, newMeta)

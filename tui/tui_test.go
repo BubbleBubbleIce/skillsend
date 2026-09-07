@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/BubbleBubbleIce/skillsend/core"
@@ -136,6 +137,177 @@ func TestToggleThroughUpdateCreatesLink(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(agents, "grilling")); err != nil {
 		t.Fatal("agents link must remain")
+	}
+}
+
+func TestUpstreamEditKeepsMetadataWhenURLIsUnchanged(t *testing.T) {
+	hub, targets, m := tuiEnv(t)
+	manifest := &core.Manifest{Skills: map[string]core.SkillMeta{
+		"grilling": {
+			Source: "https://example.com/collection.git",
+			Ref:    "main",
+			Path:   "grilling",
+			Synced: "abc123",
+			Tree:   "baseline",
+		},
+	}}
+	if err := manifest.Save(hub); err != nil {
+		t.Fatal(err)
+	}
+	state, err := core.Scan(hub, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = New(state, targets)
+	m.width, m.height = 100, 30
+	m, _ = key(t, m, "e")
+	if !m.upstreamActive {
+		t.Fatal("upstream editor did not open")
+	}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("expected upstream edit command")
+	}
+	result := cmd()
+	if res, ok := result.(opResultMsg); !ok || res.err != nil {
+		t.Fatalf("unchanged URL edit failed: %+v", result)
+	}
+	_ = next
+	got, err := core.LoadManifest(hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Skills["grilling"] != manifest.Skills["grilling"] {
+		t.Fatalf("unchanged URL changed metadata: %+v", got.Skills["grilling"])
+	}
+}
+
+func TestUpstreamEditChangesAndClearsMetadata(t *testing.T) {
+	hub, targets, m := tuiEnv(t)
+	state, err := core.Scan(hub, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = New(state, targets)
+	m.width, m.height = 100, 30
+
+	// Set a new URL and establish a fresh, not-yet-synced record.
+	m, _ = key(t, m, "e")
+	m.upstreamInput.SetValue("https://example.com/new.git")
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("expected set-upstream command")
+	}
+	result := cmd()
+	if res, ok := result.(opResultMsg); !ok || res.err != nil {
+		t.Fatalf("setting upstream failed: %+v", result)
+	}
+	m = apply(t, next.(Model), result)
+	manifest, err := core.LoadManifest(hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, ok := manifest.Get("grilling")
+	if !ok || meta.Source != "https://example.com/new.git" || meta.Path != "" || meta.Ref != "" || meta.Synced != "" || meta.Tree == "" {
+		t.Fatalf("new upstream metadata = %+v, present=%v", meta, ok)
+	}
+
+	// Clear it again; the record should be removed completely.
+	m, _ = key(t, m, "e")
+	m.upstreamInput.SetValue("")
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("expected clear-upstream command")
+	}
+	result = cmd()
+	if res, ok := result.(opResultMsg); !ok || res.err != nil {
+		t.Fatalf("clearing upstream failed: %+v", result)
+	}
+	_ = apply(t, next.(Model), result)
+	manifest, err = core.LoadManifest(hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := manifest.Get("grilling"); ok {
+		t.Fatal("cleared upstream record still exists")
+	}
+}
+
+func TestBusyBlocksSecondOperation(t *testing.T) {
+	_, _, m := tuiEnv(t)
+	m, first := key(t, m, "u")
+	if first == nil || !m.busy {
+		t.Fatal("first update did not start")
+	}
+	for _, pressed := range []string{"u", "r", "t", "f", " "} {
+		before := m
+		after, cmd := key(t, m, pressed)
+		if cmd != nil {
+			t.Fatalf("busy key %q started another command", pressed)
+		}
+		if after.busy != before.busy {
+			t.Fatalf("busy state changed after blocked key %q", pressed)
+		}
+		m = after
+	}
+}
+
+func TestOperationResultAppliesStateAlongsideError(t *testing.T) {
+	_, targets, m := tuiEnv(t)
+	updated := m.state
+	updated = &core.State{Hub: updated.Hub, Skills: append([]core.Skill(nil), updated.Skills[:1]...), Targets: updated.Targets}
+	m.busy = true
+	next, _ := m.Update(opResultMsg{state: updated, err: fmt.Errorf("partial failure")})
+	got := next.(Model)
+	if got.state != updated {
+		t.Fatal("operation result discarded the refreshed state when an error was present")
+	}
+	if got.errMsg != "partial failure" || got.busy {
+		t.Fatalf("unexpected result state: err=%q busy=%v targets=%d", got.errMsg, got.busy, len(targets))
+	}
+}
+
+func TestHubWatcherRefreshesStateAfterSkillChange(t *testing.T) {
+	hub, targets, m := tuiEnv(t)
+	if err := m.watcher.start(); err != nil {
+		t.Fatalf("start watcher: %v", err)
+	}
+	defer m.watcher.close()
+
+	watchResult := make(chan tea.Msg, 1)
+	go func() { watchResult <- m.watcher.cmd()() }()
+
+	updated := "---\nname: grilling\ndescription: Updated outside the panel.\n---\n# grilling"
+	if err := os.WriteFile(filepath.Join(hub, "grilling", "SKILL.md"), []byte(updated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var msg tea.Msg
+	select {
+	case msg = <-watchResult:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watcher did not report the Hub change")
+	}
+	if _, ok := msg.(hubChangedMsg); !ok {
+		t.Fatalf("watcher message = %T (%v), want hubChangedMsg", msg, msg)
+	}
+
+	next, autoRefresh := m.Update(msg)
+	m2 := next.(Model)
+	if !m2.busy || autoRefresh == nil {
+		t.Fatal("Hub change should schedule an automatic refresh")
+	}
+
+	// The returned tea.Batch also contains the long-lived watcher command. The
+	// refresh command itself is deterministic and is exercised here directly;
+	// the watcher was already verified above against a real filesystem event.
+	m2 = apply(t, m2, refreshCmd(m2.hub, targets)())
+	sk, ok := m2.state.SkillByName("grilling")
+	if !ok {
+		t.Fatal("grilling disappeared after refresh")
+	}
+	if sk.Description != "Updated outside the panel." {
+		t.Fatalf("description = %q, want refreshed content", sk.Description)
 	}
 }
 
