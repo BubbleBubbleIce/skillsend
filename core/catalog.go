@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/BurntSushi/toml"
 )
 
 //go:embed catalog.json
@@ -82,23 +80,10 @@ func parseCatalog(data []byte, name string) (catalogIndex, error) {
 
 // Discover only contacts configured feeds on an explicit refresh.
 func Discover(ctx context.Context, hub string, refresh bool) (Catalog, error) {
-	var cfg struct {
-		Builtin bool `toml:"builtin"`
-		Feeds   []struct {
-			Name    string `toml:"name"`
-			URL     string `toml:"url"`
-			Enabled *bool  `toml:"enabled"`
-		} `toml:"feeds"`
+	cfg, err := readFeedConfig(hub)
+	if err != nil {
+		return Catalog{}, err
 	}
-	cfg.Builtin = true
-	path := filepath.Join(hub, "feeds.toml")
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		return Catalog{}, fmt.Errorf("feeds.toml 必须是普通文件")
-	}
-	if _, err := toml.DecodeFile(path, &cfg); err != nil && !os.IsNotExist(err) {
-		return Catalog{}, fmt.Errorf("无法读取 feeds.toml：%w", err)
-	}
-
 	result := Catalog{Feeds: []FeedStatus{}, Skills: []CatalogSkill{}}
 	if cfg.Builtin {
 		index, err := parseCatalog(builtinCatalog, "builtin")
@@ -110,7 +95,7 @@ func Discover(ctx context.Context, hub string, refresh bool) (Catalog, error) {
 	}
 	seen := map[string]bool{"builtin": true}
 	for _, f := range cfg.Feeds {
-		if f.Enabled != nil && !*f.Enabled {
+		if !f.active() {
 			continue
 		}
 		name := strings.TrimSpace(f.Name)
@@ -161,11 +146,18 @@ func checkCacheOutsideHub(hub, dir string) error {
 	}
 }
 
-func (f *FeedStatus) load(ctx context.Context, hub string, refresh bool) ([]CatalogSkill, error) {
-	u, err := url.Parse(f.URL)
+func validateFeedURL(address string) error {
+	u, err := url.Parse(address)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return fmt.Errorf("索引源需要不含凭据的 HTTP(S) 地址")
+	}
+	return nil
+}
+
+func (f *FeedStatus) load(ctx context.Context, hub string, refresh bool) ([]CatalogSkill, error) {
+	if err := validateFeedURL(f.URL); err != nil {
 		f.URL = ""
-		return nil, fmt.Errorf("索引源需要不含凭据的 HTTP(S) 地址")
+		return nil, err
 	}
 	root, err := os.UserCacheDir()
 	if err != nil {
