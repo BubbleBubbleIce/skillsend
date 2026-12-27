@@ -170,6 +170,10 @@ func TestUpdateUpstreamSkillRejectsNonFastForward(t *testing.T) {
 	if got := readSkillFile(t, hub, "grilling", "SKILL.md"); !strings.Contains(got, "v1") {
 		t.Fatalf("non-fast-forward update changed local content: %q", got)
 	}
+	updated, err := UpdateSkillWithOptions(t.Context(), hub, "grilling", old, UpdateOptions{Force: true})
+	if err != nil || updated.Synced == old.Synced || readSkillFile(t, hub, "grilling", "SKILL.md") != "rewritten" {
+		t.Fatal(updated, err)
+	}
 }
 
 func TestUpdateUpstreamSkillRejectsLegacyLocalTree(t *testing.T) {

@@ -29,21 +29,35 @@ func Scan(hubPath string, targetPaths []string) (*State, error) {
 
 	st := &State{Hub: hub, RepoOK: IsRepo(hub)}
 	if st.RepoOK {
-		lines, err := StatusPorcelain(hub)
+		changes, err := HubChanges(hub)
 		if err != nil {
 			st.RepoOK = false
 		} else {
-			st.DirtyAll = porcelainPaths(lines)
+			st.Changes = changes
+			for _, change := range changes {
+				st.DirtyAll = append(st.DirtyAll, change.Path)
+				if change.OldPath != "" {
+					st.DirtyAll = append(st.DirtyAll, change.OldPath)
+				}
+			}
 		}
 	}
 
+	var locked map[string]SkillMeta
+	for _, target := range targetPaths {
+		if isAgentsTarget(target) {
+			locked = lockedSkills(target)
+			break
+		}
+	}
 	for _, sk := range scanHubSkills(hub) {
 		fmName, desc := readSkillMeta(filepath.Join(hub, filepath.FromSlash(sk.Rel)))
 		sk.Label = firstNonEmpty(fmName, sk.Name)
 		sk.Description = desc
 		if meta, ok := m.Get(sk.Name); ok {
-			sk.Upstream = Upstream{Source: meta.Source, Ref: meta.Ref, Synced: meta.Synced}
+			sk.Upstream = Upstream{Source: meta.Source, Ref: meta.Ref, Path: meta.Path, Synced: meta.Synced}
 		}
+		sk.Source = firstNonEmpty(sk.Upstream.Source, locked[sk.Name].Source)
 		sk.Enabled = map[string]bool{}
 		for _, tp := range targetPaths {
 			sk.Enabled[tp] = false
@@ -55,7 +69,10 @@ func Scan(hubPath string, targetPaths []string) (*State, error) {
 		}
 		st.Skills = append(st.Skills, sk)
 	}
-	sort.Slice(st.Skills, func(i, j int) bool { return st.Skills[i].Name < st.Skills[j].Name })
+	sort.Slice(st.Skills, func(i, j int) bool {
+		a, b := st.Skills[i], st.Skills[j]
+		return sourceLess(a.Source, b.Source, a.Name, b.Name)
+	})
 
 	byAbs := map[string]*Skill{} // skill dir abs path -> skill
 	skillNames := map[string]bool{}
@@ -65,7 +82,7 @@ func Scan(hubPath string, targetPaths []string) (*State, error) {
 	}
 
 	for _, tp := range targetPaths {
-		tgt, err := scanTarget(hub, tp, byAbs, skillNames)
+		tgt, err := scanTarget(tp, byAbs, skillNames, locked)
 		if err != nil {
 			return nil, err
 		}
@@ -82,6 +99,11 @@ func mustAbs(p string) string {
 	return abs
 }
 
+func hasSkillMD(dir string) bool {
+	fi, err := os.Stat(filepath.Join(dir, "SKILL.md"))
+	return err == nil && fi.Mode().IsRegular()
+}
+
 // scanHubSkills finds skills: top-level dirs with SKILL.md, or nested one level
 // deeper (e.g. "ericadskill/draft-interview-intro-answers").
 func scanHubSkills(hub string) []Skill {
@@ -89,10 +111,6 @@ func scanHubSkills(hub string) []Skill {
 	top, err := os.ReadDir(hub)
 	if err != nil {
 		return nil
-	}
-	hasSkillMD := func(dir string) bool {
-		fi, err := os.Stat(filepath.Join(dir, "SKILL.md"))
-		return err == nil && !fi.IsDir()
 	}
 	for _, e := range top {
 		if !e.IsDir() {
@@ -118,7 +136,7 @@ func scanHubSkills(hub string) []Skill {
 }
 
 // scanTarget classifies every entry of one target directory.
-func scanTarget(hub string, targetPath string, byAbs map[string]*Skill, skillNames map[string]bool) (Target, error) {
+func scanTarget(targetPath string, byAbs map[string]*Skill, skillNames map[string]bool, locked map[string]SkillMeta) (Target, error) {
 	tgt := Target{Path: targetPath}
 	entries, err := os.ReadDir(targetPath)
 	if err != nil {
@@ -128,7 +146,13 @@ func scanTarget(hub string, targetPath string, byAbs map[string]*Skill, skillNam
 		}
 		return tgt, err
 	}
+	if !isAgentsTarget(targetPath) {
+		locked = nil
+	}
 	for _, e := range entries {
+		if reservedTargetEntry(targetPath, e.Name()) {
+			continue
+		}
 		linkPath := filepath.Join(targetPath, e.Name())
 		fi, err := os.Lstat(linkPath)
 		if err != nil {
@@ -146,6 +170,7 @@ func scanTarget(hub string, targetPath string, byAbs map[string]*Skill, skillNam
 			if sk, ok := byAbs[resolved]; ok {
 				entry.Kind = KindHubLink
 				entry.HubSkill = sk.Rel
+				entry.Source = sk.Source
 				sk.Enabled[targetPath] = true
 			} else {
 				// resolves to a non-skill location (inside or outside the hub)
@@ -153,6 +178,9 @@ func scanTarget(hub string, targetPath string, byAbs map[string]*Skill, skillNam
 			}
 		case fi.IsDir():
 			entry.Kind = KindForeignDir
+			if meta, ok := locked[e.Name()]; ok && hasSkillFile(linkPath) {
+				entry.Source = meta.Source
+			}
 			entry.LinkPath = ""
 			entry.Conflicts = skillNames[e.Name()] // collides with a hub skill by name
 		default:
@@ -160,8 +188,18 @@ func scanTarget(hub string, targetPath string, byAbs map[string]*Skill, skillNam
 		}
 		tgt.Entries = append(tgt.Entries, entry)
 	}
-	sort.Slice(tgt.Entries, func(i, j int) bool { return tgt.Entries[i].Name < tgt.Entries[j].Name })
+	sort.Slice(tgt.Entries, func(i, j int) bool {
+		a, b := tgt.Entries[i], tgt.Entries[j]
+		return sourceLess(a.Source, b.Source, a.Name, b.Name)
+	})
 	return tgt, nil
+}
+
+func sourceLess(a, b, nameA, nameB string) bool {
+	if a != b {
+		return a != "" && (b == "" || a < b)
+	}
+	return nameA < nameB
 }
 
 // insideDir reports whether path is dir itself or anywhere beneath it.

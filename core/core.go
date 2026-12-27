@@ -1,4 +1,4 @@
-// Package core implements Skillsend's state model and mutating operations.
+// Package core implements Skillberth's state model and mutating operations.
 // It is the single test seam: the TUI is a thin shell over it.
 package core
 
@@ -39,6 +39,7 @@ func (k EntryKind) String() string {
 
 // TargetEntry is one entry inside a target directory.
 type TargetEntry struct {
+	Source    string // Upstream or GitHub URL inferred from the skills CLI lock
 	Name      string // entry name within the target dir
 	Kind      EntryKind
 	LinkPath  string // absolute path of the symlink; empty for foreign-dir
@@ -47,7 +48,19 @@ type TargetEntry struct {
 	Conflicts bool   // foreign-dir whose name collides with a hub skill
 }
 
-// Target is a link destination directory (~/.agents/skills, ~/.claude/skills).
+// TargetName keeps the directory name for standard dot-directory targets.
+func TargetName(target string) string {
+	parent := filepath.Dir(target)
+	if filepath.Base(parent) == "config" && filepath.Base(filepath.Dir(parent)) == ".gemini" {
+		return "Antigravity"
+	}
+	if home, err := CodexHome(); err == nil && parent == home {
+		return ".codex"
+	}
+	return filepath.Base(parent)
+}
+
+// Target is a link destination directory.
 type Target struct {
 	Path    string
 	Entries []TargetEntry
@@ -58,6 +71,7 @@ type Target struct {
 type Upstream struct {
 	Source string // git URL
 	Ref    string // branch/tag, empty = remote default
+	Path   string
 	Synced string // upstream commit sha the local content last matched
 }
 
@@ -66,6 +80,7 @@ func (u Upstream) Empty() bool { return u.Source == "" }
 
 // Skill is one skill managed in the hub.
 type Skill struct {
+	Source      string // Grouping only. An installation record does not configure updates.
 	Name        string // leaf directory name; also the symlink name in targets
 	Rel         string // hub-root-relative path, e.g. "ericadskill/draft-interview-intro-answers"
 	Label       string // display name: frontmatter name when set, else Name
@@ -82,6 +97,7 @@ type State struct {
 	Targets  []Target
 	RepoOK   bool
 	DirtyAll []string // all uncommitted hub files (rel to hub root)
+	Changes  []FileChange
 }
 
 // SkillByName returns the skill with the given leaf name.

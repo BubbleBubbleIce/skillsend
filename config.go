@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/BubbleBubbleIce/skillsend/core"
 	"github.com/BurntSushi/toml"
 )
 
@@ -13,16 +14,18 @@ type Config struct {
 	Hub string `toml:"hub"`
 }
 
-// DefaultTargets are the two hardcoded link destinations (ADR-0001).
-// ZCode reads ~/.agents/skills, Claude Code reads ~/.claude/skills.
+// DefaultTargets keeps existing target IDs stable (ADR-0001).
 func DefaultTargets() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil
 	}
+	codex, _ := core.CodexHome()
 	return []string{
 		filepath.Join(home, ".agents", "skills"),
 		filepath.Join(home, ".claude", "skills"),
+		filepath.Join(codex, "skills"),
+		filepath.Join(home, ".gemini", "config", "skills"),
 	}
 }
 

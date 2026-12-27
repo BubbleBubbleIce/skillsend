@@ -2,26 +2,48 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // CacheRootOverride lets tests point the upstream clone cache at a temp dir.
 var CacheRootOverride string
 
 func runGit(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	return runGitCtx(context.Background(), dir, args...)
+}
+
+func commandCtx(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+func runGitCtx(ctx context.Context, dir string, args ...string) (string, error) {
+	switch args[0] {
+	case "clone", "fetch", "pull", "push":
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+	}
+	cmd := commandCtx(ctx, "git", args...)
 	cmd.Dir = dir
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		msg := strings.TrimSpace(errOut.String())
 		if msg == "" {
 			msg = strings.TrimSpace(out.String())
@@ -42,7 +64,9 @@ func IsRepo(dir string) bool {
 
 // StatusPorcelain returns hub-relative changed paths ("XY path" lines).
 func StatusPorcelain(dir string) ([]string, error) {
-	out, err := runGit(dir, "status", "--porcelain")
+	// A scan is read-only: status's optional index refresh would notify the
+	// Hub watcher and cause the next scan to refresh the index again.
+	out, err := runGit(dir, "--no-optional-locks", "status", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -158,21 +182,18 @@ func HeadSha(dir string) (string, error) {
 // instead of Tree so records created by older versions cannot turn local edits
 // into an apparently clean baseline.
 func HasLocalChanges(hub, rel string, meta SkillMeta, cacheDir string) (bool, error) {
+	return hasLocalChanges(context.Background(), hub, rel, meta, cacheDir)
+}
+
+func hasLocalChanges(ctx context.Context, hub, rel string, meta SkillMeta, cacheDir string) (bool, error) {
 	if meta.Tree == "" || meta.Synced == "" {
-		return true, nil // no usable baseline recorded — treat as unknown/diverged
+		return true, nil
 	}
-	baseline, exists, err := upstreamTreeSignature(cacheDir, meta.Synced, meta.Path)
-	if err != nil {
-		return false, err
+	_, err := checkBaseline(ctx, filepath.Join(hub, filepath.FromSlash(rel)), cacheDir, meta.Synced, meta)
+	if errors.Is(err, ErrDiverged) {
+		return true, nil
 	}
-	if !exists {
-		return false, fmtErr("upstream has no directory %q at %s", meta.Path, head7(meta.Synced))
-	}
-	local, err := DirSignature(filepath.Join(hub, filepath.FromSlash(rel)))
-	if err != nil {
-		return false, err
-	}
-	return local != baseline, nil
+	return false, err
 }
 
 func cacheRoot() (string, error) {
@@ -188,51 +209,74 @@ func cacheRoot() (string, error) {
 
 // EnsureBareClone returns a bare clone cache of the upstream URL, refreshed.
 func EnsureBareClone(url string) (string, error) {
+	return ensureBareClone(context.Background(), url)
+}
+
+func upstreamCacheDir(url string) (string, error) {
 	root, err := cacheRoot()
 	if err != nil {
 		return "", err
 	}
 	sum := sha1.Sum([]byte(url))
-	dir := filepath.Join(root, hex.EncodeToString(sum[:])+".git")
+	return filepath.Join(root, hex.EncodeToString(sum[:])+".git"), nil
+}
+
+func ensureBareClone(ctx context.Context, url string) (string, error) {
+	dir, err := upstreamCacheDir(url)
+	if err != nil {
+		return "", err
+	}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); os.IsNotExist(err) {
-		if err := os.MkdirAll(root, 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return "", err
 		}
-		if _, err := runGit("", "clone", "--bare", url, dir); err != nil {
+		if _, err := runGitCtx(ctx, "", "clone", "--bare", "--", url, dir); err != nil {
 			return "", err
 		}
+		return dir, nil // a new bare clone already contains the upstream branches
 	} else if err != nil {
 		return "", err
 	}
-	if _, err := runGit(dir, "fetch", "origin", "+refs/heads/*:refs/heads/*", "--prune"); err != nil {
+	if _, err := runGitCtx(ctx, dir, "fetch", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", "--prune"); err != nil {
 		return "", err
 	}
 	return dir, nil
 }
 
 // resolveUpstreamHead resolves the head sha of an upstream ref inside a bare cache.
-func resolveUpstreamHead(cacheDir, ref string) (string, error) {
-	spec := "HEAD"
+func resolveUpstreamHead(ctx context.Context, cacheDir, ref string) (string, error) {
+	specs := []string{"HEAD"}
 	if ref != "" {
-		spec = "refs/heads/" + ref
+		specs = []string{"refs/heads/" + ref, "refs/tags/" + ref}
+		if len(ref) >= 4 && strings.Trim(ref, "abcdefABCDEF0123456789") == "" {
+			specs = append(specs, ref)
+		}
 	}
-	out, err := runGit(cacheDir, "rev-parse", spec)
-	if err != nil {
-		return "", err
+	for _, spec := range specs {
+		out, err := runGitCtx(ctx, cacheDir, "rev-parse", "--verify", "--end-of-options", spec+"^{commit}")
+		if err == nil {
+			return strings.TrimSpace(out), nil
+		}
 	}
-	return strings.TrimSpace(out), nil
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return "", fmtErr("unknown upstream branch, tag or commit %q", ref)
 }
 
 // requireFastForward verifies that head descends from synced. A direct
 // ancestry check keeps update semantics explicit and avoids relying on the
 // wording or exit status formatting of a higher-level git command.
-func requireFastForward(repoDir, synced, head string) error {
-	cmd := exec.Command("git", "-C", repoDir, "merge-base", "--is-ancestor", synced, head)
+func requireFastForward(ctx context.Context, repoDir, synced, head string) error {
+	cmd := commandCtx(ctx, "git", "-C", repoDir, "merge-base", "--is-ancestor", synced, head)
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut
 	if err := cmd.Run(); err == nil {
 		return nil
 	} else {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return ErrNonFastForward
@@ -248,10 +292,13 @@ func requireFastForward(repoDir, synced, head string) error {
 // BehindCount counts upstream commits since the synced snapshot; -1 when unknown
 // (e.g. the cached clone predates the synced sha).
 func BehindCount(cacheDir, synced, head string) int {
+	return behindCount(context.Background(), cacheDir, synced, head)
+}
+func behindCount(ctx context.Context, cacheDir, synced, head string) int {
 	if synced == "" || synced == head {
 		return 0
 	}
-	out, err := runGit(cacheDir, "rev-list", "--count", synced+".."+head)
+	out, err := runGitCtx(ctx, cacheDir, "rev-list", "--count", synced+".."+head)
 	if err != nil {
 		return -1
 	}
@@ -272,99 +319,130 @@ func BehindCount(cacheDir, synced, head string) int {
 // before the current one is replaced (rename swap with rollback), so a failure
 // mid-extract never leaves the skill half-written.
 func UpdateUpstreamSkill(hub, rel string, meta SkillMeta) (SkillMeta, error) {
+	var batch UpstreamBatch
+	return batch.UpdateSkill(hub, rel, meta)
+}
+
+// UpdateSkill applies the same fast-forward and local-content checks as
+// UpdateUpstreamSkill, sharing the upstream fetch with other skills in this batch.
+func (b *UpstreamBatch) UpdateSkill(hub, rel string, meta SkillMeta) (SkillMeta, error) {
+	return b.update(context.Background(), hub, rel, meta, UpdateOptions{})
+}
+
+type UpdateOptions struct {
+	Force     bool
+	TargetSha string
+}
+
+func UpdateSkillWithOptions(ctx context.Context, hub, rel string, meta SkillMeta, opts UpdateOptions) (SkillMeta, error) {
+	return new(UpstreamBatch).update(ctx, hub, rel, meta, opts)
+}
+
+func checkBaseline(ctx context.Context, skillDir, cacheDir, head string, meta SkillMeta) (SkillMeta, error) {
 	if meta.Tree == "" {
 		return meta, ErrNoBaseline
 	}
-	skillDir := filepath.Join(hub, filepath.FromSlash(rel))
-	cacheDir, err := EnsureBareClone(meta.Source)
-	if err != nil {
-		return meta, err
+	base := meta.Synced
+	if base == "" {
+		base = head
 	}
-	head, err := resolveUpstreamHead(cacheDir, meta.Ref)
-	if err != nil {
-		return meta, err
-	}
-	if meta.Synced == "" {
-		// Upstream recorded without a synced sha (e.g. added via `e`): establish
-		// the baseline by comparing content signatures. Equal → adopt the
-		// upstream head as baseline; different → treat as diverged local work.
-		sig, exists, err := upstreamTreeSignature(cacheDir, head, meta.Path)
-		if err != nil {
-			return meta, err
-		}
-		if !exists {
-			return meta, fmtErr("upstream has no directory %q at %s", meta.Path, head7(head))
-		}
-		local, err := DirSignature(skillDir)
-		if err != nil {
-			return meta, err
-		}
-		if local != sig {
-			return meta, ErrDiverged
-		}
-		meta.Synced = head
-		meta.Tree = sig
-		return meta, nil
-	}
-
-	// Compare against the actual upstream snapshot named by Synced. This also
-	// repairs Tree for records written before the baseline bug was fixed.
-	baseline, exists, err := upstreamTreeSignature(cacheDir, meta.Synced, meta.Path)
+	baseline, exists, err := upstreamTreeSignature(ctx, cacheDir, base, meta.Path)
 	if err != nil {
 		return meta, err
 	}
 	if !exists {
-		return meta, fmtErr("upstream has no directory %q at %s", meta.Path, head7(meta.Synced))
+		return meta, ErrNoBaseline
 	}
-	local, err := DirSignature(skillDir)
+	local, err := dirSignature(ctx, skillDir)
 	if err != nil {
 		return meta, err
 	}
 	if local != baseline {
 		return meta, ErrDiverged
 	}
-	meta.Tree = baseline
-	if head == meta.Synced {
-		return meta, nil // already up to date (and possibly Tree was repaired)
+	if base != head {
+		if err := requireFastForward(ctx, cacheDir, base, head); err != nil {
+			return meta, err
+		}
 	}
-	if err := requireFastForward(cacheDir, meta.Synced, head); err != nil {
+	meta.Tree = baseline
+	meta.Synced = base
+	return meta, nil
+}
+
+func (b *UpstreamBatch) update(ctx context.Context, hub, rel string, meta SkillMeta, opts UpdateOptions) (SkillMeta, error) {
+	if err := ctx.Err(); err != nil {
 		return meta, err
 	}
-
+	if meta.Tree == "" && !opts.Force {
+		return meta, ErrNoBaseline
+	}
+	skillDir, err := skillDirectory(hub, rel)
+	if err != nil {
+		return meta, err
+	}
+	cacheDir, err := b.repositoryCtx(ctx, meta.Source)
+	if err != nil {
+		return meta, err
+	}
+	head, err := resolveUpstreamHead(ctx, cacheDir, meta.Ref)
+	if err != nil {
+		return meta, err
+	}
+	if opts.TargetSha != "" && opts.TargetSha != head {
+		return meta, fmtErr("upstream changed, preview again")
+	}
+	if !opts.Force {
+		checked, err := checkBaseline(ctx, skillDir, cacheDir, head, meta)
+		if err != nil || checked.Synced == head {
+			return checked, err
+		}
+	}
 	// Materialize the replacement into staging first — nothing is touched
 	// inside the hub until the new tree is complete.
 	staging, err := os.MkdirTemp(hub, ".skillsend-stage-")
 	if err != nil {
 		return meta, err
 	}
+	defer os.RemoveAll(staging)
 	stageSkill := filepath.Join(staging, "skill")
 	if err := os.MkdirAll(stageSkill, 0o755); err != nil {
-		os.RemoveAll(staging)
 		return meta, err
 	}
-	if err := materialize(cacheDir, head, meta.Path, stageSkill); err != nil {
-		os.RemoveAll(staging)
+	if err := materialize(ctx, cacheDir, head, meta.Path, stageSkill); err != nil {
 		return meta, err
 	}
-	sig, err := DirSignature(stageSkill)
+	if !hasSkillFile(stageSkill) {
+		return meta, ErrInvalidSkill
+	}
+	if err := ctx.Err(); err != nil {
+		return meta, err
+	}
+	sig, err := dirSignature(ctx, stageSkill)
 	if err != nil {
-		os.RemoveAll(staging)
 		return meta, err
 	}
-	defer os.RemoveAll(staging)
 
+	if err := ctx.Err(); err != nil {
+		return meta, err
+	}
 	// Swap: current → backup, staged → current; roll back on any failure.
 	backup, err := os.MkdirTemp(hub, ".skillsend-back-")
 	if err != nil {
 		return meta, err
 	}
-	defer os.RemoveAll(backup)
+	defer os.Remove(backup)
 	backupSkill := filepath.Join(backup, "skill")
 	if err := os.Rename(skillDir, backupSkill); err != nil {
 		return meta, err
 	}
 	if err := os.Rename(stageSkill, skillDir); err != nil {
-		os.Rename(backupSkill, skillDir) // roll back
+		if rollback := os.Rename(backupSkill, skillDir); rollback != nil {
+			return meta, errors.Join(err, rollback)
+		}
+		return meta, err
+	}
+	if err := os.RemoveAll(backupSkill); err != nil {
 		return meta, err
 	}
 	meta.Synced = head
@@ -375,49 +453,57 @@ func UpdateUpstreamSkill(hub, rel string, meta SkillMeta) (SkillMeta, error) {
 // upstreamTreeSignature returns the content signature of a directory at an
 // upstream commit. exists is false when a non-empty sub path is absent from
 // that commit; this is a valid state during adoption of an untracked skill.
-func upstreamTreeSignature(repoDir, sha, sub string) (signature string, exists bool, err error) {
-	if _, err := runGit(repoDir, "cat-file", "-e", sha+"^{commit}"); err != nil {
-		return "", false, err
+func upstreamTreeSignature(ctx context.Context, repoDir, sha, sub string) (signature string, exists bool, err error) {
+	if _, err := runGitCtx(ctx, repoDir, "cat-file", "-e", sha+"^{commit}"); err != nil {
+		if ctx.Err() != nil {
+			return "", false, ctx.Err()
+		}
+		return "", false, fmtErr("%w: %v", ErrNoBaseline, err)
 	}
 	if sub != "" {
-		out, err := runGit(repoDir, "cat-file", "-t", sha+":"+sub)
+		out, err := runGitCtx(ctx, repoDir, "cat-file", "-t", sha+":"+sub)
 		if err != nil || strings.TrimSpace(out) != "tree" {
-			return "", false, nil
+			return "", false, ctx.Err()
 		}
 	}
-	signature, err = signatureOfUpstreamTree(repoDir, sha, sub)
+	signature, err = signatureOfUpstreamTree(ctx, repoDir, sha, sub)
 	return signature, true, err
 }
 
 // signatureOfUpstreamTree materializes an upstream tree into a temp dir and
 // returns its content signature.
-func signatureOfUpstreamTree(cacheDir, head, sub string) (string, error) {
+func signatureOfUpstreamTree(ctx context.Context, cacheDir, head, sub string) (string, error) {
 	tmp, err := os.MkdirTemp("", "skillsend-sig-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	if err := materialize(cacheDir, head, sub, tmp); err != nil {
+	if err := materialize(ctx, cacheDir, head, sub, tmp); err != nil {
 		return "", err
 	}
-	return DirSignature(tmp)
+	return dirSignature(ctx, tmp)
 }
 
 // materialize extracts a commit's tree (optionally limited to a subdirectory,
 // stripping its prefix) into dst via git archive | tar.
-func materialize(cacheDir, sha, sub, dst string) error {
+func materialize(ctx context.Context, cacheDir, sha, sub, dst string) error {
 	tmp, err := os.MkdirTemp("", "skillsend-extract-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
 
-	args := []string{"-C", cacheDir, "archive", "--format=tar", sha}
 	if sub != "" {
-		args = append(args, sub)
+		if !fs.ValidPath(sub) || sub == "." {
+			return fmtErr("invalid upstream path %q", sub)
+		}
+		sha += ":" + sub
 	}
-	archive := exec.Command("git", args...)
-	tar := exec.Command("tar", "-x", "-C", tmp)
+	args := []string{"-C", cacheDir, "archive", "--format=tar", "--", sha}
+	archive := commandCtx(ctx, "git", args...)
+	var archiveErr bytes.Buffer
+	archive.Stderr = &archiveErr
+	tar := commandCtx(ctx, "tar", "-x", "-C", tmp)
 	pipe, err := archive.StdoutPipe()
 	if err != nil {
 		return err
@@ -429,29 +515,33 @@ func materialize(cacheDir, sha, sub, dst string) error {
 		return err
 	}
 	if err := tar.Run(); err != nil {
+		pipe.Close()
+		archive.Wait()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmtErr("extract upstream tree: %s", strings.TrimSpace(errOut.String()))
 	}
 	if err := archive.Wait(); err != nil {
-		return err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmtErr("archive upstream %q: %w: %s", sub, err, strings.TrimSpace(archiveErr.String()))
 	}
 
-	src := tmp
-	if sub != "" {
-		src = filepath.Join(tmp, filepath.FromSlash(sub))
-		if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
-			return fmtErr("upstream has no directory %q at %s", sub, head7(sha))
-		}
-	}
-	return moveContents(src, dst)
+	return moveContents(ctx, tmp, dst)
 }
 
 // moveContents moves every entry of src into dst (cross-device safe).
-func moveContents(src, dst string) error {
+func moveContents(ctx context.Context, src, dst string) error {
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		from := filepath.Join(src, e.Name())
 		to := filepath.Join(dst, e.Name())
 		if err := os.Rename(from, to); err != nil {
@@ -512,12 +602,21 @@ type Staleness struct {
 	Err      error
 }
 
-// CheckStaleness fetches every upstream in the manifest and reports how far
+// CheckStaleness fetches each distinct upstream once and reports how far
 // behind each skill is and whether local changes block a fast-forward.
 func CheckStaleness(hub string, m *Manifest) []Staleness {
+	out, _ := CheckStalenessCtx(context.Background(), hub, m)
+	return out
+}
+
+func CheckStalenessCtx(ctx context.Context, hub string, m *Manifest) ([]Staleness, error) {
 	var out []Staleness
+	var batch UpstreamBatch
 	names := sortedNames(m.Skills)
 	for _, name := range names {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
 		meta := m.Skills[name]
 		st := Staleness{Name: name}
 		skill, ok := FindSkillRel(hub, name)
@@ -526,28 +625,23 @@ func CheckStaleness(hub string, m *Manifest) []Staleness {
 			out = append(out, st)
 			continue
 		}
-		cacheDir, err := EnsureBareClone(meta.Source)
-		if err != nil {
-			st.Err = err
-			out = append(out, st)
-			continue
+		cacheDir, err := batch.repositoryCtx(ctx, meta.Source)
+		if err == nil {
+			var head string
+			head, err = resolveUpstreamHead(ctx, cacheDir, meta.Ref)
+			if err == nil {
+				st.Behind = behindCount(ctx, cacheDir, meta.Synced, head)
+				st.UpToDate = head == meta.Synced
+				st.Diverged, err = hasLocalChanges(ctx, hub, skill, meta, cacheDir)
+			}
 		}
-		head, err := resolveUpstreamHead(cacheDir, meta.Ref)
-		if err != nil {
-			st.Err = err
-			out = append(out, st)
-			continue
+		if ctx.Err() != nil {
+			return out, ctx.Err()
 		}
-		st.Behind = BehindCount(cacheDir, meta.Synced, head)
-		st.UpToDate = head == meta.Synced
-		diverged, err := HasLocalChanges(hub, skill, meta, cacheDir)
-		if err != nil {
-			st.Err = err
-		}
-		st.Diverged = diverged
+		st.Err = err
 		out = append(out, st)
 	}
-	return out
+	return out, ctx.Err()
 }
 
 // ShortSha abbreviates a commit sha for display.

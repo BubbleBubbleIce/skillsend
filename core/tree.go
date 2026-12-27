@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -9,6 +10,15 @@ import (
 	"sort"
 	"strings"
 )
+
+func isIgnoredTreePath(rel string) bool {
+	for part := range strings.SplitSeq(rel, "/") {
+		if part == ".git" || part == ".DS_Store" {
+			return true
+		}
+	}
+	return false
+}
 
 // DirSignature computes a deterministic content signature of a directory tree:
 // a hash over every file's slash-relative path and contents. Any change —
@@ -19,26 +29,32 @@ import (
 // Noise that does not represent user intent is excluded: .git directories and
 // .DS_Store files are skipped.
 func DirSignature(root string) (string, error) {
+	return dirSignature(context.Background(), root)
+}
+func dirSignature(ctx context.Context, root string) (string, error) {
 	h := sha256.New()
 	var files []string
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		if info.IsDir() {
-			if info.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !info.Mode().IsRegular() || info.Name() == ".DS_Store" {
-			return nil
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		files = append(files, filepath.ToSlash(rel))
+		rel = filepath.ToSlash(rel)
+		if isIgnoredTreePath(rel) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info.Mode().IsRegular() {
+			files = append(files, rel)
+		}
 		return nil
 	})
 	if err != nil {
@@ -46,6 +62,9 @@ func DirSignature(root string) (string, error) {
 	}
 	sort.Strings(files)
 	for _, rel := range files {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			return "", err
