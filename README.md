@@ -10,13 +10,13 @@ CLI/TUI 是一个 Go + Bubble Tea 单二进制，冷启动几十毫秒。另有�
 
 ## 它不做的事
 
-**不接管 skill registry。** 远程市场搜索、版本解析和 `npx skills` / `gh skill` 的安装流程仍交给对应工具。Skillberth 支持从已知 Git URL 导入仓库，或在 Discover 中搜索本地索引并单独导入一个 Skill。
+**不接管 skill registry。** 远程市场搜索、版本解析和 `npx skills` / `gh skill` 的安装流程仍交给对应工具。Skillberth 支持整仓导入、在公开 HTTPS 仓库中选取 Skill，以及在 Discover 中搜索本地索引。
 
 目标目录固定为 Agents、Claude、Codex、Antigravity 四个，不做配置化扩展（ADR-0001）。
 
 ## 安装
 
-**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.3.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.3.0/Skillberth_0.3.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。[发布页](https://github.com/BubbleBubbleIce/skillsend/releases/tag/v0.3.0)也提供 ZIP 和 SHA-256 校验值。
+**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.4.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.4.0/Skillberth_0.4.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。[发布页](https://github.com/BubbleBubbleIce/skillsend/releases/tag/v0.4.0)也提供 ZIP 和 SHA-256 校验值。
 
 ### 命令行与终端版
 
@@ -113,7 +113,7 @@ npm run build
 - **Skills**：搜索与筛选、按 Target 开关直链、阅读 SKILL.md、编辑 Upstream、预览差异、单项更新、删除 Skill、检查/更新全部、从 Git 导入。
 - **Targets**：反向审计每一条目，收编外部实体目录，移除外部链接/断链；真实目录与外部内容仍需显式确认。
 - **Hub**：未提交文件列表、逐文件 diff、带提交范围确认的 commit 弹窗、pull/push、Upstream 追踪与更新报告。
-- **Discover** 从内置精选和自定义索引中查找、预览和导入单个 Skill，见下方使用说明。
+- **Discover** 管理索引源、查找和预览 Skill，也能按 Git 仓库浏览和多选导入。
 - **Codex 插件**：顶部工具栏按需读取 `$CODEX_HOME`（默认 `~/.codex`）中的用户配置和插件缓存。可查看附带的 Skills 并切换整个插件，保存后重启 Codex。仅修改已有的 `[plugins."名称@来源"]` 下的 `enabled` 布尔值。仅有远程安装标记的插件只读，缓存有多个版本时不猜测当前 Skills。插件不参与 Hub 收编、更新或链接。
 - **备份管理**：从任一页面的顶部工具栏查看、恢复或删除当前 Hub 的备份。
 
@@ -127,17 +127,30 @@ skillsend ui --addr 127.0.0.1:49856
 
 它只监听回环地址并校验 Host、自定义请求头与 `Content-Type`，不会暴露到局域网。`skillsend` 默认入口仍是 TUI；`skillsend ui` 与桌面版适合作为图形界面的开发/排障入口。首次启动若没有有效 Hub 配置，界面内会显示设置页。
 
-### 发现并导入一个 Skill（v0.3.0）
+### 从仓库挑选 Skill（v0.4.0）
+
+1. 打开 **Discover → 浏览 Git 仓库**，输入公开 HTTPS Git 仓库地址，可指定分支、标签或提交。也可以从 **Skills → 从 Git 导入** 选择「浏览并选择」，或在已有 HTTPS Upstream 的详情中选择「浏览同仓 Skill」。
+2. 扫描会在 Hub 外缓存裸仓，识别根目录和深层子目录的 `SKILL.md`，包括 `skills/.curated/<名称>`。搜索名称或路径，勾选需要的条目。已有和冲突项可以预览，无法重复导入。
+3. 逐项审阅，再确认导入。每批重新核对上游提交，已变化时需重新扫描。各项单独写入 `Hub/<名称>`，保留 Upstream，失败或取消不会撤销已完成项。单独使用「整仓 Clone 导入」仍只识别根目录或一级子目录。
+4. 确认导入后可为成功项选择 Target。默认不选，点击「确认启用」才建立直链。遇到链接冲突时保留 Skill 和已成功的链接，可以处理后重试。
+
+**浏览文件** 可在 Skills 详情或远程预览中打开。通过目录树查看 Markdown 或源文本、复制原文。超过 1 MiB、二进制及非 UTF-8 文件仅展示信息。预览不运行脚本、不加载文档中的外部资源，远程文件从本地缓存按已审阅的提交读取。
+
+**macOS 桌面版** 首次设置可选择 Hub 文件夹。侧栏底部可以在 Finder 中打开 Hub 或查看版本。Skills 详情提供复制路径、在 Finder 中显示和使用默认应用打开 `SKILL.md`。浏览器版保留手动输入路径和复制功能。
+
+### 通过索引查找和导入
 
 在桌面或浏览器中按 `4` 打开 **Discover**，再按 `/` 搜索。内置清单随应用更新，关键词、索引源、标签和状态筛选都在本地完成。
 
 1. 选择条目后，应用会联网读取 Git 仓库。首次预览会在 Hub 外缓存整个裸仓。核对来源、分支、目录、提交、`SKILL.md` 原文和文件列表。脚本标记只作提示，请自行审阅来源与内容。
 2. 点击「导入到 Hub」。即使仓库里有多个 Skill，应用也只会把选中的子目录放到 `Hub/<名称>` 并记录 Upstream。上游提交或索引条目变化后需重新预览。已有同名内容会阻止导入。
-3. 前往 Skills 选择要启用的 Target，或去 Hub 检查变更。导入不会执行 Skill 脚本、创建 Target 链接或自动提交。
+3. 选择要启用的 Target 或稍后再设置，也可以去 Hub 检查变更。导入不会执行 Skill 脚本、自动创建 Target 链接或自动提交。
 
 ![Skillberth Discover 界面](docs/images/discover.png)
 
-团队可在 Hub 根目录的 `feeds.toml` 中订阅可信的静态 JSON 清单。把示例 URL 换成自己的地址，点击「重新扫描」后在 Discover 里选择「刷新索引」。刷新失败仍可浏览上一次成功的缓存。配置文件随 Hub 同步，请勿放入令牌或其他凭据。
+在 **Discover → 管理索引源** 中，可添加、编辑、启停、移除订阅，或单独测试与刷新。测试连接会联网校验格式，保存配置只改动 Hub 根目录的 `feeds.toml`。移除或停用索引源会保留已导入的 Skill。文件被其他工具修改时请重新读取。对于无法无损编辑的 TOML 格式，请手动修改。
+
+也可以手动订阅可信的静态 JSON 清单。把示例 URL 换成自己的地址，点击「重新扫描」后在 Discover 里选择「刷新索引」。刷新失败仍可浏览上一次成功的缓存。配置文件随 Hub 同步，请勿放入令牌或其他凭据。
 
 ```toml
 [[feeds]]
@@ -271,7 +284,7 @@ SKILLSEND_FLAVOR=macchiato skillsend   # latte | frappe | macchiato | mocha
 ## 安全边界
 
 1. Skill 实体只存在于 hub，绝不复制进 target。
-2. 真实目录仅通过显式收编、Clone 导入、更新或删除 Skill 改动。Targets 页删除操作只移除链接。
+2. 真实目录仅通过显式收编、Clone 导入、子路径导入、更新、删除或恢复 Skill 改动。Targets 页删除操作只移除链接。
 3. 绝不主动迁移、重写或「修复」既有链接（包括既有的链式链接），一切变更由你显式触发。
 4. 普通更新和批量更新只做 fast-forward。单项强制同步需预览并二次确认，会覆盖整个 Skill 目录。
 5. 上游内容更新采用「物化到暂存目录 → 原子交换」，失败即回滚，绝不先删后建。

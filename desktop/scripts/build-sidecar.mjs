@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(scriptDir, '..');
 const repoRoot = path.resolve(desktopDir, '..');
+const { version } = JSON.parse(fs.readFileSync(path.join(desktopDir, 'package.json'), 'utf8'));
 const binariesDir = path.join(desktopDir, 'src-tauri', 'binaries');
 
 function run(command, args, options = {}) {
@@ -50,7 +51,7 @@ fs.mkdirSync(binariesDir, { recursive: true });
 console.log(`[skillsend] building Go sidecar for ${triple} -> ${path.relative(desktopDir, output)}`);
 const result = run(
   'go',
-  ['build', '-trimpath', '-ldflags', '-s -w', '-o', output, '.'],
+  ['build', '-trimpath', '-ldflags', `-s -w -X main.version=${version}`, '-o', output, '.'],
   {
     cwd: repoRoot,
     stdio: 'inherit',

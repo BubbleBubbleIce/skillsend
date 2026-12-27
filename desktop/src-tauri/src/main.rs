@@ -26,6 +26,7 @@ fn main() {
             };
 
             let (mut events, child) = match sidecar
+                .env("SKILLBERTH_DESKTOP", app.package_info().version.to_string())
                 .args([
                     "ui",
                     "--addr",

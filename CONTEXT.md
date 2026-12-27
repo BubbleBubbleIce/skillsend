@@ -2,7 +2,7 @@
 
 Skillberth 是一个本地 Agent Skills 管理小工具：以一个可自定义路径的 git 仓库（**hub**）为唯一真源，通过 per-skill symlink 把技能「借给」`~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills` 与 `~/.gemini/config/skills`。它提供丝滑、轻量、毫秒响应的 TUI，以及一个复用同一 Go 引擎的 Tauri 2 桌面应用（`skillsend ui` 也可在浏览器打开同一界面）。TUI 与桌面界面共享 Skills / Targets / Hub 三个视图及同一套 core 语义：浏览、切换、更新、收编、搜索、编辑 Upstream、hub 仓库同步与过时检查都能在面板内完成；TUI 另有 `o` 编辑器入口。
 
-**产品以桌面端为主，TUI 保留常用操作。** Skillberth 管理本地 Hub，沿用 `npx skills` / `gh skill` 的 registry 和版本解析。已知 Git URL 可以在 Hub 页整仓导入（ADR-0006）。桌面端和 WebUI 另有 Discover 页，可离线浏览静态索引、联网预览并导入选定的单个 Skill（ADR-0010）。TUI 也能管理导入后的 Skill。
+**产品以桌面端为主，TUI 保留常用操作。** Skillberth 管理本地 Hub，沿用 `npx skills` / `gh skill` 的 registry 和版本解析。已知 Git URL 可以在 Hub 页整仓导入（ADR-0006）。桌面端和 WebUI 另有 Discover 页，可离线浏览静态索引、管理订阅、预览并导入选定的 Skill（ADR-0010）。v0.4.0 支持从指定公开 HTTPS 仓库或已有 Upstream 浏览同仓 Skill，逐项审阅后多选导入。TUI 也能管理导入后的 Skill。
 
 ## 词汇表
 
@@ -17,7 +17,7 @@ Skillberth 是一个本地 Agent Skills 管理小工具：以一个可自定义�
 - **Upstream**：第三方 skill 的来源 git URL，记录在该 skill 的元数据中；更新时逐个 fast-forward pull。
 - **Clone 导入**：用户在 Hub 页给出明确 Git URL 后触发的显式操作。仓库先 clone 到暂存目录，确认含可识别 Skill 后剥离内层 `.git`、导入 hub 并记录 Upstream。
 - **索引源（Catalog）**：托管在静态 URL 或 Git 仓库的只读 Skill 精选清单，用于发现可信 Skill；订阅配置记录在 hub 根的 `feeds.toml`，缓存存放在 hub 之外。
-- **子路径导入**：从发现结果中显式触发，仅提取上游仓库的指定 `path`（含 `skills/<name>` 等深层子目录）写入 hub 并记录 Upstream；默认不自动创建直链。
+- **子路径导入**：从发现结果中显式触发，仅提取上游仓库的指定 `path`（含 `skills/<name>` 等深层子目录）写入 hub 并记录 Upstream；导入与启用分开确认。批量操作按项保留已完成的结果。
 
 ## 不变量（invariants）
 
