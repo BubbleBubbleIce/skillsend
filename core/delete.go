@@ -36,8 +36,8 @@ type DeletePlan struct {
 type DeleteOptions struct{ AllowDirty bool }
 type DeleteResult = DeletePlan
 
-// Only real directories in the two supported Hub layouts are replaceable.
-func skillDirectory(hub, rel string) (string, error) {
+// SkillDirectory validates a real Skill directory in either supported Hub layout.
+func SkillDirectory(hub, rel string) (string, error) {
 	if hub == "" || !fs.ValidPath(rel) || !filepath.IsLocal(rel) || filepath.ToSlash(rel) != rel || rel == "." || strings.Count(rel, "/") > 1 {
 		return "", ErrInvalidSkill
 	}
@@ -67,7 +67,7 @@ func hasSkillFile(dir string) bool {
 }
 
 func PlanDeleteSkill(hub string, targets []string, rel string) (DeletePlan, error) {
-	dir, err := skillDirectory(hub, rel)
+	dir, err := SkillDirectory(hub, rel)
 	p := DeletePlan{SkillRel: rel, AbsPath: dir, LinkedTargets: []TargetLinkRef{}, DirtyFiles: []string{}}
 	if err != nil {
 		return p, err

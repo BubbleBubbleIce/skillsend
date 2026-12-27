@@ -169,7 +169,7 @@ func PreviewUpstreamFileDiff(ctx context.Context, hub, rel, targetSha, filePath 
 	if _, err := hex.DecodeString(targetSha); err != nil {
 		return "", ErrInvalidPreview
 	}
-	dir, err := skillDirectory(hub, rel)
+	dir, err := SkillDirectory(hub, rel)
 	if err != nil {
 		return "", err
 	}

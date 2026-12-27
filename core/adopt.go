@@ -163,7 +163,7 @@ func AdoptGroup(hub, target, source string, names []string) error {
 			return ErrInvalidSkill
 		}
 		seen[name] = true
-		if _, err := skillDirectory(target, name); err != nil {
+		if _, err := SkillDirectory(target, name); err != nil {
 			return fmtErr("%s: %w", name, ErrInvalidSkill)
 		}
 		if _, err := os.Lstat(filepath.Join(hub, name)); !os.IsNotExist(err) {

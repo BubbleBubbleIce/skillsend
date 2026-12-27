@@ -388,7 +388,7 @@ func (b *UpstreamBatch) update(ctx context.Context, hub, rel string, meta SkillM
 	if meta.Tree == "" && !opts.Force {
 		return meta, ErrNoBaseline
 	}
-	skillDir, err := skillDirectory(hub, rel)
+	skillDir, err := SkillDirectory(hub, rel)
 	if err != nil {
 		return meta, err
 	}

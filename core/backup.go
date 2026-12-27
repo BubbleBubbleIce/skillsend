@@ -79,7 +79,7 @@ func (b Backup) payload() (string, error) {
 	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
 		return "", ErrInvalidBackup
 	}
-	dir, err := skillDirectory(root, b.SkillRel)
+	dir, err := SkillDirectory(root, b.SkillRel)
 	if err != nil {
 		return "", ErrInvalidBackup
 	}

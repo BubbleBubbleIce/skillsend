@@ -14,7 +14,7 @@ import (
 type UpstreamInput struct{ Source, Ref, Path string }
 
 func SetUpstream(hub, name, rel string, in UpstreamInput) error {
-	dir, err := skillDirectory(hub, rel)
+	dir, err := SkillDirectory(hub, rel)
 	if err != nil || name != filepath.Base(rel) {
 		return ErrInvalidSkill
 	}
@@ -100,7 +100,7 @@ func IsUpdateBlocked(err error) bool {
 
 func PreviewUpstreamUpdate(ctx context.Context, hub, rel string, meta SkillMeta, batch *UpstreamBatch) (UpstreamPreview, error) {
 	p := UpstreamPreview{CurrentSha: meta.Synced, Commits: []CommitSummary{}, ChangedFiles: []FileChange{}}
-	dir, err := skillDirectory(hub, rel)
+	dir, err := SkillDirectory(hub, rel)
 	if err != nil {
 		return p, err
 	}

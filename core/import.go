@@ -104,12 +104,9 @@ func isScriptFile(file string, mode fs.FileMode) bool {
 }
 
 // Inspect the same exported tree that updates use, including export-ignore rules.
-func (r ImportSkillRequest) extract(ctx context.Context, dir string) (RemoteSkillPreview, error) {
+func (r ImportSkillRequest) extract(ctx context.Context, dir, cache string) (RemoteSkillPreview, error) {
 	var p RemoteSkillPreview
-	cache, err := new(UpstreamBatch).repositoryCtx(ctx, r.Source)
-	if err != nil {
-		return p, err
-	}
+	var err error
 	p.Head, err = resolveUpstreamHead(ctx, cache, r.Ref)
 	if err != nil {
 		return p, err
@@ -172,12 +169,16 @@ func PreviewRemoteSkill(ctx context.Context, hub string, req ImportSkillRequest)
 	if err := req.validate(hub); err != nil {
 		return RemoteSkillPreview{}, err
 	}
+	cache, err := ensureBareClone(ctx, req.Source)
+	if err != nil {
+		return RemoteSkillPreview{}, err
+	}
 	dir, err := os.MkdirTemp("", "skillsend-preview-")
 	if err != nil {
 		return RemoteSkillPreview{}, err
 	}
 	defer os.RemoveAll(dir)
-	return req.extract(ctx, dir)
+	return req.extract(ctx, dir, cache)
 }
 
 func checkImportDestination(hub, name string) error {
@@ -197,10 +198,21 @@ func checkImportDestination(hub, name string) error {
 // ImportSkill publishes one reviewed snapshot and its Upstream without
 // modifying Target links or committing the Hub.
 func ImportSkill(ctx context.Context, hub string, req ImportSkillRequest) (string, error) {
-	if len(req.TargetSha) != 40 && len(req.TargetSha) != 64 {
-		return "", ErrInvalidPreview
+	return new(UpstreamBatch).ImportSkill(ctx, hub, req)
+}
+
+func fullCommit(sha string) bool {
+	if len(sha) != 40 && len(sha) != 64 {
+		return false
 	}
-	if _, err := hex.DecodeString(req.TargetSha); err != nil {
+	_, err := hex.DecodeString(sha)
+	return err == nil
+}
+
+// ImportSkill refreshes the selected repository once per batch. Each item
+// still checks the reviewed commit and publishes its own manifest change.
+func (b *UpstreamBatch) ImportSkill(ctx context.Context, hub string, req ImportSkillRequest) (string, error) {
+	if !fullCommit(req.TargetSha) {
 		return "", ErrInvalidPreview
 	}
 	if err := req.validate(hub); err != nil {
@@ -221,7 +233,11 @@ func ImportSkill(ctx context.Context, hub string, req ImportSkillRequest) (strin
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}
-	p, err := req.extract(ctx, dir)
+	cache, err := b.repositoryCtx(ctx, req.Source)
+	if err != nil {
+		return "", err
+	}
+	p, err := req.extract(ctx, dir, cache)
 	if err != nil {
 		return "", err
 	}
