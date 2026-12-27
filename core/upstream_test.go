@@ -4,8 +4,28 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+func TestConcurrentFirstClone(t *testing.T) {
+	remote, _, m := fixture(t)
+	want := m.Skills["grilling"].Synced
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			dir, err := EnsureBareClone(remote)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if head, err := HeadSha(dir); err != nil || head != want {
+				t.Errorf("incomplete clone: got %q, want %q: %v", head, want, err)
+			}
+		})
+	}
+	wg.Wait()
+}
 
 // Count real Git operations without replacing Git or depending on network timing.
 func traceUpstreamTransfers(t *testing.T) func() (clones, fetches int) {

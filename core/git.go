@@ -230,8 +230,19 @@ func ensureBareClone(ctx context.Context, url string) (string, error) {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return "", err
 		}
-		if _, err := runGitCtx(ctx, "", "clone", "--bare", "--", url, dir); err != nil {
+		// Concurrent previews must never fetch from a partially cloned repository.
+		stage, err := os.MkdirTemp(filepath.Dir(dir), ".clone-")
+		if err != nil {
 			return "", err
+		}
+		defer os.RemoveAll(stage)
+		if _, err := runGitCtx(ctx, "", "clone", "--bare", "--", url, stage); err != nil {
+			return "", err
+		}
+		if err := os.Rename(stage, dir); err != nil {
+			if _, statErr := os.Stat(filepath.Join(dir, "HEAD")); statErr != nil {
+				return "", err
+			}
 		}
 		return dir, nil // a new bare clone already contains the upstream branches
 	} else if err != nil {
