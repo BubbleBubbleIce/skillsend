@@ -65,7 +65,7 @@ func TestViewRendersAllTabs(t *testing.T) {
 	_, _, m := tuiEnv(t)
 
 	v := m.View()
-	for _, want := range []string{"SKILLSEND", "Skills", "Targets", "Hub", "grilling", "tdd", "Stress-test plans."} {
+	for _, want := range []string{"SKILLBERTH", "Skills", "Targets", "Hub", "grilling", "tdd", "Stress-test plans."} {
 		if !strings.Contains(v, want) {
 			t.Errorf("skills view missing %q", want)
 		}
@@ -399,7 +399,7 @@ func TestFlavorCycleRepaints(t *testing.T) {
 	for i := 0; i < len(flavorOrder)+1; i++ {
 		name := Flavor()
 		v := m.View()
-		if !strings.Contains(v, "SKILLSEND") {
+		if !strings.Contains(v, "SKILLBERTH") {
 			t.Fatalf("%s: view lost the title", name)
 		}
 		// every flavor must render distinct accent colors, otherwise the
@@ -428,7 +428,7 @@ func TestSetFlavorIgnoresUnknownNames(t *testing.T) {
 	if Flavor() != start {
 		t.Errorf("unknown flavor changed the palette to %q", Flavor())
 	}
-	if v := m.View(); !strings.Contains(v, "SKILLSEND") {
+	if v := m.View(); !strings.Contains(v, "SKILLBERTH") {
 		t.Error("view broken after rejected flavor")
 	}
 }
@@ -486,10 +486,14 @@ func TestHelpOverlayOpensAndCloses(t *testing.T) {
 	if v := m.View(); !strings.Contains(v, "HELP") {
 		t.Fatal("help overlay should render")
 	}
-	// any key closes the overlay without executing that key's action
+	// Navigation scrolls help without executing an underlying action.
 	m, _ = key(t, m, "j")
-	if v := m.View(); strings.Contains(v, "HELP") {
-		t.Fatal("help overlay should close on any key")
+	if !m.help || m.cursor != 0 {
+		t.Fatal("help navigation should stay in the overlay")
+	}
+	m = apply(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.help {
+		t.Fatal("escape should close help")
 	}
 }
 
@@ -498,8 +502,8 @@ func TestTruncateKeepsUTF8(t *testing.T) {
 	if !utf8.ValidString(got) {
 		t.Fatalf("truncate split a rune, produced invalid UTF-8: %q", got)
 	}
-	if got != "资料…" {
-		t.Fatalf("truncate = %q, want %q", got, "资料…")
+	if got != "资…" {
+		t.Fatalf("truncate = %q, want %q (three terminal cells)", got, "资…")
 	}
 	// no truncation needed: unchanged
 	if truncate("grilling", 24) != "grilling" {
@@ -510,11 +514,57 @@ func TestTruncateKeepsUTF8(t *testing.T) {
 func TestHubViewUnknownBehind(t *testing.T) {
 	_, _, m := tuiEnv(t)
 	m.staleness = []core.Staleness{{Name: "grilling", Behind: -1}}
-	v := m.viewHub()
+	v := m.renderHub()
 	if !strings.Contains(v, "behind unknown") {
 		t.Fatalf("unknown behind should render as 'behind unknown', got:\n%s", v)
 	}
 	if strings.Contains(v, "behind 0") {
 		t.Fatalf("unknown behind must not render as 'behind 0':\n%s", v)
+	}
+}
+
+func TestAdoptVisibleSourceGroup(t *testing.T) {
+	_, _, m := tuiEnv(t)
+	m.tab = tabTargets
+	m.state.Targets[0].Entries = []core.TargetEntry{
+		{Name: "one", Kind: core.KindForeignDir, Source: "https://github.com/org/set.git"},
+		{Name: "two", Kind: core.KindForeignDir, Source: "https://github.com/org/set.git", Conflicts: true},
+		{Name: "three", Kind: core.KindForeignDir, Source: "https://github.com/org/set.git"},
+	}
+	m.targetFilterText = "org/set"
+	m, cmd := key(t, m, "A")
+	if cmd != nil || m.confirm == nil || !strings.Contains(m.confirm.title, "one, three") {
+		t.Fatalf("unexpected confirmation %+v", m.confirm)
+	}
+}
+
+func TestSkillGroupKeys(t *testing.T) {
+	hub, targets, m := tuiEnv(t)
+	for _, sk := range m.state.Skills {
+		if err := core.SetUpstream(hub, sk.Name, sk.Rel, core.UpstreamInput{Source: "https://github.com/org/group.git"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := core.Scan(hub, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.state = st
+	m.filterText = "tdd"
+	m.focusTarget = 1
+	for _, k := range []string{"E", "X"} {
+		next, cmd := key(t, m, k)
+		if cmd == nil {
+			t.Fatal("group shortcut ignored")
+		}
+		m = apply(t, next, cmd())
+		if m.errMsg != "" {
+			t.Fatal(m.errMsg)
+		}
+		for _, sk := range m.state.Skills {
+			if sk.Enabled[targets[0]] || sk.Enabled[targets[1]] != (k == "E") {
+				t.Fatal(sk)
+			}
+		}
 	}
 }

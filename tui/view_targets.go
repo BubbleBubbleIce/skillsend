@@ -29,7 +29,7 @@ func (m *Model) flatEntries() []flatEntry {
 }
 
 func (m *Model) clampTargetCursor() {
-	n := len(m.flatEntries())
+	n := len(m.filteredEntries())
 	if n == 0 {
 		m.tcursor = 0
 		return
@@ -43,12 +43,17 @@ func (m *Model) clampTargetCursor() {
 }
 
 func (m Model) updateTargets(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	entries := m.flatEntries()
+	previousCursor := m.tcursor
+	entries := m.filteredEntries()
 	switch msg.String() {
+	case "/":
+		return m.startFilter()
 	case "j", "down":
+		m.resumeFilterSummary()
 		m.tcursor++
 		m.clampTargetCursor()
 	case "k", "up":
+		m.resumeFilterSummary()
 		m.tcursor--
 		m.clampTargetCursor()
 	case " ":
@@ -71,12 +76,45 @@ func (m Model) updateTargets(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			st, serr := core.Scan(hub, targets)
 			return opResultMsg{status: "disabled " + leaf + " in " + filepath.Base(target), err: serr, state: st}
 		}
+	case "A":
+		if len(entries) == 0 {
+			return m, nil
+		}
+		fe := entries[m.tcursor]
+		source := fe.entry.Source
+		if source == "" {
+			return m, nil
+		}
+		var names []string
+		for _, item := range entries {
+			if item.target == fe.target && item.entry.Source == source && item.entry.Kind == core.KindForeignDir && !item.entry.Conflicts {
+				names = append(names, item.entry.Name)
+			}
+		}
+		if len(names) == 0 {
+			return m, nil
+		}
+		hub, targets := m.hub, m.targets
+		m.confirm = &confirmRequest{
+			title: fmt.Sprintf("Move %d visible skills from %s into Hub and link back? Stops on error. Nested .git removed. %s", len(names), source, strings.Join(names, ", ")),
+			run: func(*Model) tea.Cmd {
+				return func() tea.Msg {
+					err := core.AdoptGroup(hub, fe.target, source, names)
+					st, scanErr := core.Scan(hub, targets)
+					if err != nil {
+						return opResultMsg{err: err, state: st}
+					}
+					return opResultMsg{status: fmt.Sprintf("adopted %d skills", len(names)), state: st, err: scanErr}
+				}
+			},
+		}
+		return m, nil
 	case "a": // adopt foreign dir
 		if len(entries) == 0 {
 			return m, nil
 		}
 		fe := entries[m.tcursor]
-		if fe.entry.Kind != core.KindForeignDir {
+		if fe.entry.Kind != core.KindForeignDir || fe.entry.Conflicts {
 			return m, nil
 		}
 		name := fe.entry.Name
@@ -128,22 +166,28 @@ func (m Model) updateTargets(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.tcursor != previousCursor {
+		m.resetDetailScroll()
+	}
 	return m, nil
 }
 
 func (m Model) viewTargets() string {
-	listW := m.width * 55 / 100
-	if listW < 34 {
-		listW = 34
+	w, _ := m.screenSize()
+	if m.narrow() {
+		if m.showDetail {
+			return m.detailViewport.View()
+		}
+		return m.renderTargetList(w)
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Top,
-		m.renderTargetList(listW), "  ", m.renderTargetDetail(m.width-listW-4))
+	listW := w * 55 / 100
+	return lipgloss.JoinHorizontal(lipgloss.Top, m.renderTargetList(listW), "  ", m.detailViewport.View())
 }
 
 func (m *Model) renderTargetList(width int) string {
-	entries := m.flatEntries()
+	entries := m.filteredEntries()
 	if len(entries) == 0 {
-		return focusRingStyle.Render(colHeaderStyle.Render("TARGET ENTRIES") + "\n" + footerStyle.Render("(empty)") + "\n")
+		return fitColumn(focusRingStyle.Render(colHeaderStyle.Render("TARGET ENTRIES")+"\n"+footerStyle.Render(m.targetEmptyText())+"\n"), width)
 	}
 	if m.tcursor >= len(entries) {
 		m.tcursor = len(entries) - 1
@@ -159,21 +203,34 @@ func (m *Model) renderTargetList(width int) string {
 	for i := range entryLine {
 		entryLine[i] = -1
 	}
-	lastTarget := ""
+	lastTarget, lastSource := "", ""
 	for i, fe := range entries {
 		if fe.target != lastTarget {
-			targetName := filepath.Base(filepath.Dir(fe.target))
+			targetName := core.TargetName(fe.target)
 			lines = append(lines,
 				"",
 				colHeaderStyle.Render("── "+targetName+" "+footerStyle.Render("("+filepath.Base(fe.target)+")")))
 			lastTarget = fe.target
+			lastSource = ""
+		}
+		if fe.entry.Source != lastSource {
+			lastSource = fe.entry.Source
+			label := strings.TrimSuffix(strings.TrimPrefix(lastSource, "https://github.com/"), ".git")
+			if label == "" {
+				label = "Other entries"
+			}
+			lines = append(lines, colHeaderStyle.Render("  "+label))
 		}
 		cursor := "  "
 		if i == m.tcursor {
 			cursor = selectedStyle.Render("❯ ")
 		}
 		glyph := glyphFor(fe.entry.Kind)
-		name := fmt.Sprintf("%s%s %-28s", cursor, glyph, truncate(fe.entry.Name, 28))
+		nameW := maxInt(1, width-2-4)
+		if fe.entry.Conflicts {
+			nameW = maxInt(1, nameW-11)
+		}
+		name := cursor + glyph + " " + padCells(fe.entry.Name, nameW)
 		if fe.entry.Conflicts {
 			name += " " + conflictStyle.Render("⚠ conflict")
 		}
@@ -181,9 +238,8 @@ func (m *Model) renderTargetList(width int) string {
 		lines = append(lines, name)
 	}
 
-	// The "TARGET ENTRIES" header is fixed; the remaining lines scroll. The
-	// body gets clipped to h-6 by View, so the list column must fit within it.
-	scrollH := m.height - 7
+	// The fixed header and scrolling rows share the reserved body height.
+	scrollH := m.bodyHeight() - 1
 	if scrollH < 1 {
 		scrollH = 1
 	}
@@ -201,7 +257,7 @@ func (m *Model) renderTargetList(width int) string {
 	for _, l := range lines[start:end] {
 		b.WriteString(l + "\n")
 	}
-	return focusRingStyle.Render(b.String())
+	return fitColumn(focusRingStyle.Render(b.String()), width)
 }
 
 func glyphFor(k core.EntryKind) string {
@@ -218,10 +274,10 @@ func glyphFor(k core.EntryKind) string {
 	return "?"
 }
 
-func (m *Model) renderTargetDetail(width int) string {
-	entries := m.flatEntries()
+func (m *Model) renderTargetDetail() string {
+	entries := m.filteredEntries()
 	if len(entries) == 0 {
-		return detailKeyStyle.Render("no entries")
+		return detailKeyStyle.Render(m.targetEmptyText())
 	}
 	fe := entries[m.tcursor]
 	var b strings.Builder
@@ -241,6 +297,10 @@ func (m *Model) renderTargetDetail(width int) string {
 	} else if fe.entry.Kind == core.KindBroken {
 		kv("action", brokenStyle.Render("x: remove dead link (confirm)"))
 	} else if fe.entry.Kind == core.KindForeignDir {
+		if fe.entry.Source != "" {
+			kv("source", fe.entry.Source)
+			kv("group", foreignStyle.Render("A: adopt visible group (confirm)"))
+		}
 		if fe.entry.Conflicts {
 			kv("note", conflictStyle.Render("name collides with a hub skill"))
 		}

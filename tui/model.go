@@ -1,16 +1,18 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+
 	"strings"
 
 	"github.com/BubbleBubbleIce/skillsend/core"
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -23,10 +25,15 @@ const (
 
 // opResultMsg carries the outcome of a core operation plus a fresh scan.
 type opResultMsg struct {
-	status    string
-	err       error
-	state     *core.State
-	staleness []core.Staleness
+	review     *skillReview
+	status     string
+	err        error
+	state      *core.State
+	staleness  []core.Staleness
+	report     *updateReport
+	diff       *hubDiff
+	scope      *[]core.FileChange
+	commitDone bool
 }
 
 type statusMsg string
@@ -40,20 +47,30 @@ type Model struct {
 	width   int
 	height  int
 
-	tab int
+	tab        int
+	showDetail bool // narrow screens show either the list or its selected detail
 
 	// skills view
-	cursor      int
-	focusTarget int // which target column space toggles
-	filtering   bool
-	filter      textinput.Model
-	filterText  string
+	cursor               int
+	focusTarget          int // which target column space toggles
+	filtering            bool
+	filter               textinput.Model
+	filterText           string
+	filterBefore         string
+	skillStatus          skillStatus
+	filterSummaryVisible bool
 
 	// targets view
-	tcursor int
+	tcursor          int
+	targetFilterText string
+	targetStatus     targetStatus
 
 	// hub view
 	staleness    []core.Staleness
+	hcursor      int
+	diff         *hubDiff
+	diffViewport viewport.Model
+	commitScope  []core.FileChange
 	commitInput  textinput.Model
 	commitActive bool
 	cloneInput   textinput.Model
@@ -62,6 +79,10 @@ type Model struct {
 	// upstream edit modal
 	upstreamInput  textinput.Model
 	upstreamActive bool
+	upstreamFields [3]string
+	upstreamIndex  int
+	review         *skillReview
+	cancelUpdate   func()
 
 	// confirmation modal
 	confirm      *confirmRequest
@@ -70,10 +91,19 @@ type Model struct {
 	status string
 	errMsg string
 	busy   bool
+	// Automatic scans keep operation keys blocked without flashing busy chrome.
+	refreshing bool
 	// refreshPending records a filesystem event that arrived while another
 	// scan or user operation was still running.
 	refreshPending bool
 	help           bool
+	detailViewport viewport.Model
+	hubViewport    viewport.Model
+	helpViewport   viewport.Model
+	reportViewport viewport.Model
+	detailKey      string
+	updateReport   *updateReport
+	reportActive   bool
 }
 
 type confirmRequest struct {
@@ -96,17 +126,27 @@ func New(state *core.State, targets []string) Model {
 	ui := textinput.New()
 	ui.Placeholder = "https://github.com/user/skills.git  (empty to clear)"
 	ui.Prompt = "↑ "
-	return Model{
-		hub:           state.Hub,
-		targets:       targets,
-		state:         state,
-		watcher:       newHubWatcher(state.Hub, targets),
-		filter:        fi,
-		commitInput:   ci,
-		cloneInput:    gi,
-		upstreamInput: ui,
-		status:        "ready",
+	m := Model{
+		hub:                  state.Hub,
+		targets:              targets,
+		state:                state,
+		watcher:              newHubWatcher(state.Hub, targets),
+		filter:               fi,
+		commitInput:          ci,
+		cloneInput:           gi,
+		upstreamInput:        ui,
+		status:               "ready",
+		filterSummaryVisible: true,
+		width:                80,
+		height:               24,
+		detailViewport:       viewport.New(80, 18),
+		hubViewport:          viewport.New(80, 18),
+		helpViewport:         viewport.New(80, 18),
+		reportViewport:       viewport.New(80, 18),
+		diffViewport:         viewport.New(80, 18),
 	}
+	m.sizeInputs()
+	return m
 }
 
 // Init implements tea.Model.
@@ -135,6 +175,34 @@ func refreshCmd(hub string, targets []string) tea.Cmd {
 	}
 }
 
+// Keep selections by identity across rescans, then clamp if an entry vanished.
+func (m *Model) replaceState(state *core.State) {
+	selected := m.selection()
+	path := ""
+	if m.hcursor < len(m.state.Changes) {
+		path = m.state.Changes[m.hcursor].Path
+	}
+	m.state, m.hub = state, state.Hub
+	for i, change := range state.Changes {
+		if change.Path == path {
+			m.hcursor = i
+			break
+		}
+	}
+	m.hcursor = max(0, min(m.hcursor, len(state.Changes)-1))
+	if m.tab == tabHub && !m.commitActive && m.diff == nil && !m.help && !m.reportActive {
+		m.keepSelectionVisible()
+	}
+	m.restoreSelection(selected)
+	skillFound := m.selection().skill == selected.skill && selected.skill != ""
+	if m.upstreamActive && !skillFound {
+		m.upstreamActive = false
+		m.upstreamInput.Blur()
+		m.filterSummaryVisible = false
+		m.status = "upstream edit cancelled: selected skill disappeared"
+	}
+}
+
 func (m Model) watchCmd() tea.Cmd {
 	if m.watcher == nil {
 		return nil
@@ -147,16 +215,41 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.sizeInputs()
+		if m.tab == tabHub && !m.commitActive && m.diff == nil && !m.help && !m.reportActive {
+			m.keepSelectionVisible()
+		}
 		return m, nil
 
 	case opResultMsg:
+		m.clearCancel()
 		m.busy = false
+		m.refreshing = false
+		if msg.status != "" || msg.err != nil || msg.report != nil {
+			m.filterSummaryVisible = false
+		}
 		if msg.staleness != nil {
 			m.staleness = msg.staleness
 		}
 		if msg.state != nil {
-			m.state = msg.state
-			m.hub = msg.state.Hub
+			m.replaceState(msg.state)
+		}
+		if msg.diff != nil {
+			m.diff = msg.diff
+			m.diffViewport.GotoTop()
+		}
+		if msg.scope != nil {
+			m.commitScope = *msg.scope
+			m.hubViewport.GotoTop()
+			if len(m.commitScope) == 0 {
+				m.commitActive = false
+				m.commitInput.Blur()
+			}
+		}
+		if msg.commitDone {
+			m.commitActive = false
+			m.commitInput.Blur()
+			m.commitScope = nil
 		}
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
@@ -166,12 +259,44 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.status != "" {
 			m.status = msg.status
 		}
+		if msg.review != nil {
+			m.review = msg.review
+			m.reportViewport.GotoTop()
+			if m.review.dirty() {
+				m.upstreamInput.Prompt = "> "
+				m.upstreamInput.Placeholder = "Skill name"
+				m.upstreamInput.SetValue("")
+				m.upstreamInput.Focus()
+				m.sizeInputs()
+			}
+		}
+		if msg.report != nil {
+			m.updateReport = msg.report
+			m.reportViewport.GotoTop()
+			// The summary stays visible; full errors live in the results pane.
+			m.errMsg = ""
+		}
+		switch {
+		case errors.Is(msg.err, context.Canceled):
+			m.status = "cancelled"
+			m.errMsg = ""
+		case errors.Is(msg.err, context.DeadlineExceeded):
+			m.errMsg = "operation timed out"
+		}
 		if m.refreshPending {
 			m.refreshPending = false
 			m.busy = true
+			m.refreshing = true
 			return m, refreshCmd(m.hub, m.targets)
 		}
+		if msg.scope != nil && m.commitActive {
+			return m, textinput.Blink
+		}
 		return m, nil
+
+	case updateProgressMsg:
+		m.status = msg.status
+		return m, msg.next
 
 	case hubChangedMsg:
 		watchCmd := m.watchCmd()
@@ -180,9 +305,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, watchCmd
 		}
 		m.busy = true
+		m.refreshing = true
 		return m, tea.Batch(watchCmd, refreshCmd(m.hub, m.targets))
 
 	case hubWatchErrorMsg:
+		m.filterSummaryVisible = false
 		m.errMsg = "file watcher: " + msg.err.Error()
 		return m, retryWatchCmd()
 
@@ -193,6 +320,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case statusMsg:
+		m.filterSummaryVisible = false
 		m.status = string(msg)
 		return m, nil
 
@@ -204,6 +332,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stopWatcher()
 			return m, tea.Quit
 		}
+		if m.busy && msg.String() == "esc" && m.cancelUpdate != nil {
+			m.cancelUpdate()
+			m.status = "cancelling…"
+			return m, nil
+		}
+		if m.tooSmall() {
+			if msg.String() == "q" {
+				m.stopWatcher()
+				return m, tea.Quit
+			}
+			return m, nil
+		}
 		if m.busy {
 			if msg.String() == "q" && m.confirm == nil && !m.commitActive &&
 				!m.cloneActive && !m.upstreamActive && !m.filtering && !m.help {
@@ -213,8 +353,40 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.help {
-			m.help = false
+			if msg.String() == "esc" || msg.String() == "?" {
+				m.help = false
+			} else if msg.String() == "q" {
+				m.stopWatcher()
+				return m, tea.Quit
+			} else {
+				m.scrollReading(msg)
+			}
 			return m, nil
+		}
+		if m.reportActive {
+			if msg.String() == "esc" || msg.String() == "v" {
+				m.reportActive = false
+			} else if msg.String() == "q" {
+				m.stopWatcher()
+				return m, tea.Quit
+			} else {
+				m.scrollReading(msg)
+			}
+			return m, nil
+		}
+		if m.diff != nil {
+			if msg.String() == "esc" {
+				m.diff = nil
+			} else if msg.String() == "q" {
+				m.stopWatcher()
+				return m, tea.Quit
+			} else {
+				m.scrollReading(msg)
+			}
+			return m, nil
+		}
+		if m.review != nil {
+			return m.reviewKey(msg)
 		}
 		if m.confirm != nil {
 			return m.updateConfirm(msg)
@@ -231,18 +403,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.filtering {
 			return m.updateFilter(msg)
 		}
+		if m.scrollReading(msg) {
+			m.resumeFilterSummary()
+			return m, nil
+		}
 		return m.updateGlobal(msg)
 	}
 	return m, nil
 }
 
 func (m Model) updateGlobal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	previousTab := m.tab
+	if next, handled := m.updateListFilter(msg.String()); handled {
+		return next, nil
+	}
 	switch msg.String() {
 	case "ctrl+c", "q":
 		m.stopWatcher()
 		return m, tea.Quit
 	case "?":
 		m.help = true
+		return m, nil
+	case "v":
+		if m.updateReport != nil {
+			m.reportActive = true
+		} else {
+			m.filterSummaryVisible = false
+			m.status = "no update results yet — press u in Skills"
+		}
 		return m, nil
 	case "1":
 		m.tab = tabSkills
@@ -252,12 +440,33 @@ func (m Model) updateGlobal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.tab = tabHub
 	case "tab":
 		m.tab = (m.tab + 1) % 3
+	case "enter":
+		if m.tab == tabHub {
+			return m.openDiff()
+		}
+		m.resumeFilterSummary()
+		if m.narrow() && ((m.tab == tabSkills && len(m.filtered()) > 0) ||
+			(m.tab == tabTargets && len(m.filteredEntries()) > 0)) {
+			m.showDetail = true
+		}
+		return m, nil
+	case "esc":
+		if m.showDetail {
+			m.showDetail = false
+			m.resumeFilterSummary()
+			return m, nil
+		}
 	case "r":
 		m.busy = true
 		return m, refreshCmd(m.hub, m.targets)
 	case "t":
-		m.status = "catppuccin: " + CycleFlavor()
+		m.filterSummaryVisible = false
+		m.status = "theme: " + CycleFlavor()
 		return m, nil
+	}
+	if m.tab != previousTab {
+		m.resumeFilterSummary()
+		m.showDetail = false
 	}
 
 	switch m.tab {
@@ -272,29 +481,13 @@ func (m Model) updateGlobal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) stopWatcher() {
+	m.clearCancel()
 	if m.watcher != nil {
 		m.watcher.close()
 	}
 }
 
 // --- skills view ---
-
-func (m *Model) filtered() []core.Skill {
-	skills := m.state.Skills
-	if m.filterText == "" {
-		return skills
-	}
-	needle := strings.ToLower(m.filterText)
-	var out []core.Skill
-	for _, s := range skills {
-		if strings.Contains(strings.ToLower(s.Label), needle) ||
-			strings.Contains(strings.ToLower(s.Name), needle) ||
-			strings.Contains(strings.ToLower(s.Description), needle) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
 
 func (m *Model) clampCursor() {
 	n := len(m.filtered())
@@ -311,36 +504,65 @@ func (m *Model) clampCursor() {
 }
 
 func (m Model) updateSkills(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	selected := m.selection()
 	switch msg.String() {
 	case "j", "down":
+		m.resumeFilterSummary()
 		m.cursor++
 		m.clampCursor()
 	case "k", "up":
+		m.resumeFilterSummary()
 		m.cursor--
 		m.clampCursor()
-	case "h", "left":
-		if m.focusTarget > 0 {
+	case "h", "left", "l", "right":
+		if (msg.String() == "h" || msg.String() == "left") && m.focusTarget > 0 {
 			m.focusTarget--
-		}
-	case "l", "right":
-		if m.focusTarget < len(m.targets)-1 {
+		} else if (msg.String() == "l" || msg.String() == "right") && m.focusTarget < len(m.targets)-1 {
 			m.focusTarget++
 		}
+		m.restoreSelection(selected)
+		m.resumeFilterSummary()
 	case "/":
-		m.filtering = true
-		m.filter.SetValue("")
-		m.filter.Focus()
-		return m, textinput.Blink
-	case "esc":
-		m.filterText = ""
+		return m.startFilter()
 	case " ":
 		return m.toggleFocused()
+	case "E", "X":
+		skills := m.filtered()
+		if len(skills) == 0 || m.focusTarget >= len(m.targets) {
+			return m, nil
+		}
+		source := skills[m.cursor].Source
+		if source == "" {
+			m.status = "no source group"
+			return m, nil
+		}
+		rels := m.state.GroupRels(source)
+		hub, targets, idx := m.hub, m.targets, m.focusTarget
+		enable := msg.String() == "E"
+		m.busy = true
+		return m, func() tea.Msg {
+			st, err := core.Scan(hub, targets)
+			if err != nil {
+				return opResultMsg{err: err}
+			}
+			n, err := st.SetGroupLinks(st.Targets[idx], source, rels, enable)
+			fresh, scanErr := core.Scan(hub, targets)
+			if err != nil {
+				return opResultMsg{err: err, state: fresh}
+			}
+			return opResultMsg{state: fresh, err: scanErr, status: fmt.Sprintf("%s: changed %d links", core.TargetName(targets[idx]), n)}
+		}
 	case "o":
 		return m.openEditor()
+	case "U", "D":
+		return m.startReview(msg.String() == "D")
 	case "e":
 		return m.startUpstreamEdit()
 	case "u":
 		return m.updateAll()
+	}
+	if m.selection().skill != selected.skill {
+		m.resetDetailScroll()
 	}
 	return m, nil
 }
@@ -409,13 +631,24 @@ func (m Model) startUpstreamEdit() (tea.Model, tea.Cmd) {
 	}
 	sk := skills[m.cursor]
 	m.upstreamActive = true
-	m.upstreamInput.SetValue(sk.Upstream.Source)
+	m.upstreamFields = [3]string{sk.Upstream.Source, sk.Upstream.Ref, sk.Upstream.Path}
+	m.upstreamIndex = 0
+	m.showUpstreamField()
 	m.upstreamInput.Focus()
 	return m, textinput.Blink
 }
 
 func (m Model) updateUpstreamInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
+	case "tab", "shift+tab":
+		m.upstreamFields[m.upstreamIndex] = m.upstreamInput.Value()
+		step := 1
+		if msg.String() == "shift+tab" {
+			step = 2
+		}
+		m.upstreamIndex = (m.upstreamIndex + step) % 3
+		m.showUpstreamField()
+		return m, nil
 	case "esc":
 		m.upstreamActive = false
 		m.upstreamInput.Blur()
@@ -428,46 +661,12 @@ func (m Model) updateUpstreamInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		sk := skills[m.cursor]
 		m.upstreamActive = false
 		m.upstreamInput.Blur()
-		newURL := strings.TrimSpace(m.upstreamInput.Value())
-		hub, targets := m.hub, m.targets
+		m.upstreamFields[m.upstreamIndex] = m.upstreamInput.Value()
+		f := m.upstreamFields
 		m.busy = true
 		return m, func() tea.Msg {
-			manifest, err := core.LoadManifest(hub)
-			if err != nil {
-				return opResultMsg{err: err}
-			}
-			old, existed := manifest.Get(sk.Name)
-			if newURL != "" && existed && strings.TrimSpace(old.Source) == newURL {
-				return opResultMsg{status: "upstream unchanged for " + sk.Name}
-			}
-			if newURL == "" {
-				if !existed {
-					return opResultMsg{status: "upstream already clear for " + sk.Name}
-				}
-				manifest.Remove(sk.Name)
-			} else {
-				old.Source = newURL
-				// A new URL implies an unknown upstream layout and ref: drop any
-				// stale Path/Ref/Synced and re-baseline on the current content so
-				// the next update either matches the new upstream or is skipped.
-				old.Path = ""
-				old.Ref = ""
-				old.Synced = ""
-				sig, serr := core.DirSignature(filepath.Join(hub, filepath.FromSlash(sk.Rel)))
-				if serr != nil {
-					return opResultMsg{err: serr}
-				}
-				old.Tree = sig
-				manifest.Set(sk.Name, old)
-			}
-			if err := manifest.Save(hub); err != nil {
-				return opResultMsg{err: err}
-			}
-			st, serr := core.Scan(hub, targets)
-			if newURL == "" {
-				return opResultMsg{status: "upstream cleared for " + sk.Name, err: serr, state: st}
-			}
-			return opResultMsg{status: "upstream set for " + sk.Name, err: serr, state: st}
+			err := core.SetUpstream(m.hub, sk.Name, sk.Rel, core.UpstreamInput{Source: f[0], Ref: f[1], Path: f[2]})
+			return m.skillResult("upstream saved for "+sk.Name, err)
 		}
 	}
 	var cmd tea.Cmd
@@ -475,75 +674,10 @@ func (m Model) updateUpstreamInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// updateAll runs hub pull + every upstream skill update in one background job.
-func (m Model) updateAll() (tea.Model, tea.Cmd) {
-	hub, targets := m.hub, m.targets
-	m.busy = true
-	return m, func() tea.Msg {
-		var report []string
-		var firstErr error
-
-		if core.IsRepo(hub) {
-			if err := core.PullFF(hub); err != nil {
-				report = append(report, "hub pull: "+err.Error())
-				firstErr = err
-			} else {
-				report = append(report, "hub pulled")
-			}
-		}
-		manifest, err := core.LoadManifest(hub)
-		if err != nil {
-			return opResultMsg{err: err}
-		}
-		for _, name := range sortedKeys(manifest.Skills) {
-			meta := manifest.Skills[name]
-			rel, ok := core.FindSkillRel(hub, name)
-			if !ok {
-				continue
-			}
-			newMeta, err := core.UpdateUpstreamSkill(hub, rel, meta)
-			switch {
-			case errors.Is(err, core.ErrDiverged):
-				report = append(report, name+": skipped (local changes)")
-			case errors.Is(err, core.ErrNoBaseline):
-				report = append(report, name+": skipped (no baseline)")
-			case errors.Is(err, core.ErrNonFastForward):
-				report = append(report, name+": skipped (upstream is not a fast-forward)")
-			case err != nil:
-				report = append(report, name+": "+err.Error())
-				if firstErr == nil {
-					firstErr = err
-				}
-			case newMeta == meta:
-				report = append(report, name+": up to date")
-			case newMeta.Synced == meta.Synced:
-				manifest.Set(name, newMeta)
-				report = append(report, name+": up to date")
-			default:
-				manifest.Set(name, newMeta)
-				report = append(report, name+": updated")
-			}
-		}
-		if err := manifest.Save(hub); err != nil && firstErr == nil {
-			firstErr = err
-		}
-		st, serr := core.Scan(hub, targets)
-		if serr != nil && firstErr == nil {
-			firstErr = serr
-		}
-		status := strings.Join(report, " · ")
-		if status == "" {
-			status = "nothing to update"
-		}
-		return opResultMsg{status: status, err: firstErr, state: st}
-	}
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
+func (m *Model) showUpstreamField() {
+	m.upstreamInput.Prompt = []string{"Source: ", "Ref: ", "Path: "}[m.upstreamIndex]
+	m.upstreamInput.Placeholder = []string{"Git URL (empty to clear)", "branch/tag/SHA (default HEAD)", "subdirectory (default root)"}[m.upstreamIndex]
+	m.upstreamInput.SetValue(m.upstreamFields[m.upstreamIndex])
+	m.upstreamInput.CursorEnd()
+	m.sizeInputs()
 }

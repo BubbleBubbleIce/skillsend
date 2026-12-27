@@ -122,7 +122,7 @@ func (w *hubWatcher) waitForChange() tea.Msg {
 			if !w.relevantEvent(event) {
 				continue
 			}
-			w.addCreatedHubDir(watcher, event)
+			w.addCreatedDir(watcher, event)
 			return w.debounce(watcher)
 
 		case err, ok := <-watcher.Errors:
@@ -153,7 +153,7 @@ func (w *hubWatcher) debounce(watcher *fsnotify.Watcher) tea.Msg {
 			if !w.relevantEvent(event) {
 				continue
 			}
-			w.addCreatedHubDir(watcher, event)
+			w.addCreatedDir(watcher, event)
 			timer.Reset(watchDebounce)
 
 		case err, ok := <-watcher.Errors:
@@ -169,12 +169,27 @@ func (w *hubWatcher) relevantEvent(event fsnotify.Event) bool {
 	if filepath.Base(event.Name) == ".DS_Store" {
 		return false
 	}
-	const watchedOps = fsnotify.Write | fsnotify.Create | fsnotify.Remove | fsnotify.Rename | fsnotify.Chmod
-	return event.Op&watchedOps != 0
+	const contentOps = fsnotify.Write | fsnotify.Create | fsnotify.Remove | fsnotify.Rename
+	if event.Op&contentOps != 0 {
+		return true
+	}
+	// On macOS, reading the Git index can produce attribute notifications.
+	// Index permissions do not change our state; its content changes do.
+	// Keep permission notifications for Skill files (Git tracks executability).
+	return event.Op&fsnotify.Chmod != 0 && !insideOrEqual(filepath.Join(w.hub, ".git"), event.Name)
 }
 
-func (w *hubWatcher) addCreatedHubDir(watcher *fsnotify.Watcher, event fsnotify.Event) {
-	if event.Op&fsnotify.Create == 0 || !insideOrEqual(w.hub, event.Name) {
+func (w *hubWatcher) addCreatedDir(watcher *fsnotify.Watcher, event fsnotify.Event) {
+	if event.Op&fsnotify.Create == 0 {
+		return
+	}
+	if !insideOrEqual(w.hub, event.Name) {
+		for _, target := range w.targets {
+			if insideOrEqual(event.Name, target) {
+				_ = addWatchPathOrParent(watcher, target)
+			}
+		}
+
 		return
 	}
 	info, err := os.Stat(event.Name)

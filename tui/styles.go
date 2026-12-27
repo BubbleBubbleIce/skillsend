@@ -1,10 +1,10 @@
-// Package tui renders Skillsend's three-view management panel:
+// Package tui renders Skillberth's three-view management panel:
 // Skills (browse & toggle), Targets (reverse audit), Hub (git sync).
 //
-// Theming is Catppuccin (https://github.com/catppuccin/catppuccin).
-// The flavor is picked from the terminal background — Mocha on dark
-// terminals, Latte on light ones — can be pinned with the SKILLSEND_FLAVOR
-// env var (latte|frappe|macchiato|mocha), and cycled at runtime with "t".
+// Theming defaults to GitHub Light/Dark (Primer) matching the desktop UI,
+// picked from the terminal background. Catppuccin flavors remain available.
+// Pin with SKILLSEND_FLAVOR (github-light|github-dark|latte|frappe|macchiato|mocha)
+// or cycle at runtime with "t".
 package tui
 
 import (
@@ -17,13 +17,22 @@ import (
 
 // flavor names, in the order the "t" key cycles through them.
 const (
-	flavorLatte     = "latte"
-	flavorFrappe    = "frappe"
-	flavorMacchiato = "macchiato"
-	flavorMocha     = "mocha"
+	flavorGitHubLight = "github-light"
+	flavorGitHubDark  = "github-dark"
+	flavorLatte       = "latte"
+	flavorFrappe      = "frappe"
+	flavorMacchiato   = "macchiato"
+	flavorMocha       = "mocha"
 )
 
-var flavorOrder = []string{flavorMocha, flavorMacchiato, flavorFrappe, flavorLatte}
+var flavorOrder = []string{
+	flavorGitHubLight,
+	flavorGitHubDark,
+	flavorLatte,
+	flavorFrappe,
+	flavorMacchiato,
+	flavorMocha,
+}
 
 // palette holds the 26 official Catppuccin colors of one flavor.
 type palette struct {
@@ -58,6 +67,26 @@ func (p palette) dim() string {
 }
 
 var flavors = map[string]palette{
+	flavorGitHubLight: {
+		name: flavorGitHubLight, dark: false,
+		rosewater: "#BC4C00", flamingo: "#CF222E", pink: "#BF3989", mauve: "#0969DA",
+		red: "#CF222E", maroon: "#A40E26", peach: "#BC4C00", yellow: "#9A6700",
+		green: "#1A7F37", teal: "#1B7C83", sky: "#0969DA", sapphire: "#0550AE",
+		blue: "#0969DA", lavender: "#8250DF",
+		text: "#1F2328", subtext1: "#424A53", subtext0: "#59636E", overlay2: "#656D76",
+		overlay1: "#6E7781", overlay0: "#8C959F", surface2: "#B7C1CC", surface1: "#D1D9E0",
+		surface0: "#EAEEF2", base: "#FFFFFF", mantle: "#F6F8FA", crust: "#FFFFFF",
+	},
+	flavorGitHubDark: {
+		name: flavorGitHubDark, dark: true,
+		rosewater: "#FFA657", flamingo: "#FF7B72", pink: "#F778BA", mauve: "#58A6FF",
+		red: "#FF7B72", maroon: "#F85149", peach: "#FFA657", yellow: "#D29922",
+		green: "#3FB950", teal: "#56D4DD", sky: "#58A6FF", sapphire: "#4493F8",
+		blue: "#4493F8", lavender: "#BC8CFF",
+		text: "#E6EDF3", subtext1: "#C9D1D9", subtext0: "#B1BAC4", overlay2: "#9198A1",
+		overlay1: "#8B949E", overlay0: "#7D8590", surface2: "#484F58", surface1: "#30363D",
+		surface0: "#21262D", base: "#0D1117", mantle: "#161B22", crust: "#0D1117",
+	},
 	flavorLatte: {
 		name: flavorLatte, dark: false,
 		rosewater: "#DC8A78", flamingo: "#DD7878", pink: "#EA76CB", mauve: "#8839EF",
@@ -132,7 +161,7 @@ func init() {
 }
 
 // detectFlavor honors SKILLSEND_FLAVOR, then falls back to the terminal's
-// reported background: Mocha reads well on dark, Latte on light.
+// reported background: GitHub Dark on dark, GitHub Light on light.
 func detectFlavor() string {
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv("SKILLSEND_FLAVOR"))); v != "" {
 		if _, ok := flavors[v]; ok {
@@ -140,9 +169,9 @@ func detectFlavor() string {
 		}
 	}
 	if lipgloss.HasDarkBackground() {
-		return flavorMocha
+		return flavorGitHubDark
 	}
-	return flavorLatte
+	return flavorGitHubLight
 }
 
 // CycleFlavor advances to the next flavor and returns its name.
