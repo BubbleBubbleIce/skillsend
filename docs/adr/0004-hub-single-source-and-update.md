@@ -12,7 +12,7 @@
 2. **更新 = 两级操作**：
    - (a) hub 本身一键 `git pull`（同步远端；symlink 是活的，pull 完所有 agent 立即生效）；
    - (b) 对元数据中记录了 upstream 的第三方 skill，逐个 `git pull`，**只 fast-forward**；本地有改动的跳过并提示。
-3. **收编（adopt）是显式操作**：把外部实体 skill 目录移入 hub 并在原位建直链，逐个由用户确认触发；工具绝不批量擅自迁移用户文件。
+3. **收编（adopt）是显式操作**：把外部实体 skill 目录移入 hub 并在原位建直链，允许用户逐个确认或一次确认同一 Target 的同来源名单。批量操作先预检整份名单，逐项执行，遇错停止并保留已完成项。Git 来源优先，缺少 Git 来源时可沿用 Agents 安装记录中的 GitHub 仓库、子路径和提交号。
 4. **hub 路径可自定义**：单键配置文件（`~/.config/skillsend/config.toml` 的 `hub = "<路径>"`），首次运行 TUI 引导设置一次。新机器上 `git clone` 到任意路径后指向即可。
 
 ## 后果
