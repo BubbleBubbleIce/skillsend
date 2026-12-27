@@ -16,34 +16,17 @@ CLI/TUI 是一个 Go + Bubble Tea 单二进制，冷启动几十毫秒。另有�
 
 ## 安装
 
-**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.4.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.4.0/Skillberth_0.4.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。[发布页](https://github.com/BubbleBubbleIce/skillsend/releases/tag/v0.4.0)也提供 ZIP 和 SHA-256 校验值。
+**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.4.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.4.0/Skillberth_0.4.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。
 
 ### 命令行与终端版
 
-**方式一：下载预编译二进制**（推荐，不需要 Go）。从 [Releases](https://github.com/BubbleBubbleIce/skillsend/releases) 取对应平台的包：
-
-| 平台 | 包 |
-| --- | --- |
-| macOS Apple Silicon | `skillsend_Darwin_arm64.tar.gz` |
-| macOS Intel | `skillsend_Darwin_x86_64.tar.gz` |
-| Linux x86_64 | `skillsend_Linux_x86_64.tar.gz` |
-| Linux arm64 | `skillsend_Linux_arm64.tar.gz` |
-
-```bash
-tar xzf skillsend_Darwin_arm64.tar.gz
-sudo install -m 755 skillsend /usr/local/bin/skillsend
-skillsend --version
-```
-
-> **macOS 首次运行**：二进制未做开发者签名，Gatekeeper 会拦第一次。在访达里右键 `skillsend` → 打开 → 确认即可，之后就正常了。想跳过这一步也可以自己清掉隔离属性：`xattr -d com.apple.quarantine /usr/local/bin/skillsend`。
-
-**方式二：用 Go 安装**：
+在 macOS 或 Linux 上使用 Go 1.26.4 及以上版本安装终端版。
 
 ```bash
 go install github.com/BubbleBubbleIce/skillsend@latest
 ```
 
-**方式三：从源码构建**（需要 Go 1.26+）：
+也可以从源码构建。
 
 ```bash
 git clone https://github.com/BubbleBubbleIce/skillsend.git
@@ -106,7 +89,7 @@ npm run dev
 npm run build
 ```
 
-`scripts/build-sidecar.mjs` 会根据 Rust 的 target triple 把 Go sidecar 编到 `src-tauri/binaries/skillsend-<triple>`；Tauri 会把它带进安装包。默认产物位于 `desktop/src-tauri/target/release/bundle/`。桌面包尚未接入本文末尾的 GoReleaser 流水线，macOS 签名/公证也尚未配置。
+`scripts/build-sidecar.mjs` 会根据 Rust 的 target triple 把 Go sidecar 编到 `src-tauri/binaries/skillsend-<triple>`，Tauri 会把它带进安装包。默认产物位于 `desktop/src-tauri/target/release/bundle/`。macOS Developer ID 签名和公证尚未配置。
 
 桌面界面与浏览器界面共用同一套静态资源（`webui/assets/`），目前包括：
 
@@ -326,20 +309,21 @@ desktop/      Tauri 2 桌面壳、sidecar 构建脚本与图标
 
 ### 发版
 
-产物由 [GoReleaser](https://goreleaser.com) 构建，推 tag 即触发（`.github/workflows/release.yml`）：
+推送 `v*` 标签后，GitHub Actions 运行测试，GoReleaser 生成带更新记录的 Release 草稿，跳过终端包和校验文件的上传。公开发布时只附一个 Apple Silicon 版 DMG。
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+version=$(node -p "require('./desktop/package.json').version")
+git tag "v$version"
+git push origin "v$version"
 ```
 
-会产出 macOS / Linux × amd64 / arm64 四个静态二进制、tar.gz 包与 `checksums.txt`，changelog 从两次 tag 之间的 commit 生成。
-
-本地试跑整条流水线而不上传：
+等待草稿生成，在 Apple Silicon Mac 上按[打包说明](desktop/README.md#package)构建并验证同一版本的 DMG，然后上传。
 
 ```bash
-goreleaser check                                        # 校验配置
-goreleaser release --snapshot --clean --skip=publish    # 产物落在 dist/
+gh release upload "v$version" "desktop/src-tauri/target/release/bundle/dmg/Skillberth_${version}_aarch64.dmg"
+gh release view "v$version" --json assets --jq '.assets[].name'
 ```
+
+在 GitHub 上检查草稿说明，确认附件列表中只有该 DMG 后点击 **Publish release**。
 
 贡献前请读 [`CONTEXT.md`](CONTEXT.md)（术语与不变量）和 [`AGENTS.md`](AGENTS.md)（issue 追踪约定）。设计决策与取舍见 [`docs/adr/`](docs/adr/)。

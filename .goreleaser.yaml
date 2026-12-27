@@ -60,5 +60,7 @@ changelog:
       - "^[^a-zA-Z]*style"
 
 release:
-  draft: false
+  # Publish the draft after attaching the verified macOS DMG only.
+  draft: true
+  skip_upload: true
   prerelease: auto

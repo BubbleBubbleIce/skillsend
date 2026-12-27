@@ -38,7 +38,7 @@ Output normally lands under `src-tauri/target/release/bundle/` (or the directory
 codesign --force --deep --sign - path/to/Skillberth.app
 ```
 
-Developer ID signing and notarization are not configured yet. The existing GoReleaser pipeline produces the CLI/TUI archives only.
+Developer ID signing and notarization are not configured yet. Attach only the verified Apple Silicon DMG to the [release draft](../README.md#发版).
 
 ## Structure
 
