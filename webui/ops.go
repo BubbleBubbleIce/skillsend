@@ -31,6 +31,7 @@ func (e *targetMissingError) Is(target error) bool { return target == errTargetM
 
 type opResponse struct {
 	Message   string        `json:"message,omitempty"`
+	Rel       string        `json:"rel,omitempty"`
 	State     *Snapshot     `json:"state,omitempty"`
 	Report    *UpdateReport `json:"report,omitempty"`
 	Staleness []StaleView   `json:"staleness,omitempty"`

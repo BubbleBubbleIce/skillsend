@@ -17,8 +17,9 @@ import {
   upstreamCount,
   visibleSkills,
 } from './lib.js';
+import { renderDiscover, renderDiscoverPreview } from './discover.js';
 
-const TAB_LABEL = { skills: 'Skills', targets: 'Targets', hub: 'Hub' };
+const TAB_LABEL = { skills: 'Skills', targets: 'Targets', hub: 'Hub', discover: 'Discover' };
 
 export function renderApp(snapshot, ui, detail) {
   return `<div class="shell">
@@ -62,6 +63,7 @@ function renderSidebar(snapshot, ui) {
       ${navItem('skills', 'Skills', 'layers', snapshot.skills.length, ui)}
       ${navItem('targets', 'Targets', 'target', snapshot.targets.length, ui, attention)}
       ${navItem('hub', 'Hub', 'branch', snapshot.changes.length, ui)}
+      ${navItem('discover', 'Discover', 'compass', null, ui)}
     </nav>
 
     <div class="rail-section">
@@ -91,11 +93,11 @@ function renderSidebar(snapshot, ui) {
 function navItem(tab, label, iconName, count, ui, attention = 0) {
   const active = ui.tab === tab;
   const warn = attention > 0 ? `<span class="nav-warn" title="${attention} 项需要检查"></span>` : '';
-  return `<button class="nav-item ${active ? 'is-active' : ''}" data-action="nav" data-tab="${tab}" ${active ? 'aria-current="page"' : ''}>
+  return `<button class="nav-item ${active ? 'is-active' : ''}" data-action="nav" data-tab="${tab}" aria-label="${label}" ${active ? 'aria-current="page"' : ''}>
     ${icon(iconName, 18)}
     <span class="nav-label">${label}</span>
     ${warn}
-    <span class="nav-count">${count}</span>
+    ${count === null ? '' : `<span class="nav-count">${count}</span>`}
   </button>`;
 }
 
@@ -118,6 +120,13 @@ function renderTopbar(snapshot, ui) {
 }
 
 function renderView(snapshot, ui, detail) {
+  if (ui.tab === 'discover') {
+    const heading = renderPageHeading({
+      number: '04', eyebrow: 'Catalog', title: 'Discover', titleId: 'discover-title',
+      lede: '浏览本地索引，预览上游文件后只导入需要的 Skill。',
+    });
+    return `<section class="view view-discover" aria-label="Discover">${heading}<div id="discover">${renderDiscover(ui.discover)}</div></section>`;
+  }
   if (ui.tab === 'targets') return renderTargetsView(snapshot, ui);
   if (ui.tab === 'hub') return renderHubView(snapshot, ui);
   return renderSkillsView(snapshot, ui, detail);
@@ -168,6 +177,7 @@ function renderSkillsView(snapshot, ui, detail) {
         <h2>Hub 里还没有 Skill</h2>
         <p>把包含 <code>SKILL.md</code> 的文件夹放进 <code>${esc(shortPath(snapshot.hub, snapshot.home))}</code>，或者从 Git 导入一个已知仓库。</p>
         <div class="empty-actions">
+          <button class="btn btn-ghost" data-action="nav" data-tab="discover">${icon('compass', 16)}发现 Skill</button>
           <button class="btn btn-primary" data-action="open-clone">${icon('plus', 16)}<span>从 Git 导入</span></button>
           <button class="btn btn-ghost" data-action="refresh">${icon('refresh', 16)}<span>重新扫描</span></button>
         </div>
@@ -742,6 +752,10 @@ function modalHead(eyebrow, title) {
 export function renderModal(snapshot, ui) {
   const modal = ui.modal;
   if (!modal) return '';
+  if (modal.type === 'discover') {
+    const title = modal.entry.name;
+    return modalShell(modalHead('Discover · 上游预览', title) + renderDiscoverPreview(modal), { label: title, wide: true });
+  }
   if (modal.type === 'plugins') return renderPlugins(modal.plugins);
   if (modal.type === 'backups') return renderBackups(snapshot, modal);
   if (modal.type === 'adopt') return renderAdoptModal(snapshot, modal);
@@ -1001,8 +1015,8 @@ function reportCount(label, value, tone) {
 
 function renderHelpModal() {
   const rows = [
-    ['1 / 2 / 3', '切换 Skills、Targets、Hub'],
-    ['/', '聚焦 Skills 搜索'],
+    ['1 / 2 / 3 / 4', '切换 Skills、Targets、Hub、Discover'],
+    ['/', '聚焦 Skills 或 Discover 搜索'],
     ['j / k', '选择上一个 / 下一个 Skill'],
     ['t', '切换浅色 / 深色主题'],
     ['r', '重新扫描 Hub 和 Targets'],

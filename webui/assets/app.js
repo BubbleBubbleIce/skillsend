@@ -1,5 +1,6 @@
 import * as api from './api.js';
 import { esc, fmtBytes, icon, shortPath, visibleSkills } from './lib.js';
+import { renderDiscover, renderDiscoverResults } from './discover.js';
 import {
   renderApp,
   renderDiffText,
@@ -18,6 +19,7 @@ const ui = {
   tab: readTab(),
   filter: 'all',
   search: '',
+  discover: { search: '', status: '', feed: '', tag: '' },
   selectedRel: null,
   inspectorOpen: false,
   targetFocus: null,
@@ -36,13 +38,14 @@ let lastFocus = null;
 let mutationBusy = false;
 let booted = false;
 let pollingStarted = false;
+let stateRequest;
 
 // ---------------------------------------------------------------------------
 // State + rendering
 // ---------------------------------------------------------------------------
 
 function readTab() {
-  const match = /^#(skills|targets|hub)\b/.exec(location.hash);
+  const match = /^#(skills|targets|hub|discover)\b/.exec(location.hash);
   return match ? match[1] : 'skills';
 }
 
@@ -105,6 +108,7 @@ function renderAll({ preserveScroll = true, preserveDiff = true } = {}) {
   }
   if (ui.tab === 'skills' && ui.selectedRel) ensureDetail(ui.selectedRel);
   if (ui.tab === 'hub' && ui.selectedChange) ensureDiff(ui.selectedChange);
+  if (ui.tab === 'discover' && ui.discover.loadedFor !== snapshot) loadDiscover();
 }
 
 function updateInspectorOnly() {
@@ -183,17 +187,24 @@ function applySnapshot(next, { invalidateDetails = false } = {}) {
 
 async function refreshState(manual = false) {
   if (mutationBusy || ui.busy) return;
+  const previous = snapshot;
+  const active = document.activeElement;
+  const request = api.getState();
+  stateRequest = request;
   try {
-    const fresh = await api.getState();
+    const fresh = await request;
+    if (stateRequest !== request || snapshot !== previous || ui.busy || mutationBusy || ui.modal) return;
+    if (!manual && document.activeElement !== active) return;
     const changed = JSON.stringify(fresh) !== JSON.stringify(snapshot);
     if (changed) {
       applySnapshot(fresh, { invalidateDetails: true });
       if (manual) toast('已重新扫描', 'success');
     } else if (manual) {
+      if (ui.tab === 'discover') return loadDiscover();
       toast('一切已是最新', 'info');
     }
   } catch (error) {
-    if (manual) toast(error.message, 'error');
+    if (manual && stateRequest === request) toast(error.message, 'error');
   }
 }
 
@@ -359,11 +370,16 @@ function cssEscape(value) {
 }
 
 function goTab(tab, targetId = null) {
-  if (!['skills', 'targets', 'hub'].includes(tab)) return;
+  if (!['skills', 'targets', 'hub', 'discover'].includes(tab)) return;
   const sameTab = ui.tab === tab;
   const sameTarget = !targetId || targetId === ui.targetFocus;
   if (sameTab && sameTarget) return;
   ui.tab = tab;
+  if (tab === 'discover') {
+    if (ui.discover.loadedFor !== snapshot) ui.discover.data = null;
+    ui.discover.loadedFor = null;
+    ui.discover.imported = null;
+  }
   if (targetId && snapshot?.targets.some((target) => target.id === targetId)) {
     ui.targetFocus = targetId;
   }
@@ -387,6 +403,78 @@ function toggleTheme() {
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
+
+async function loadDiscover(refresh = false) {
+  const catalog = ui.discover;
+  catalog.loadedFor = snapshot;
+  const pending = refresh
+    ? withBusy('正在刷新索引', '只更新订阅源的本地缓存', api.refreshDiscover, { cancellable: true })
+    : api.discover().then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }));
+  catalog.pending = pending;
+  const result = await pending;
+  if (catalog.pending !== pending || ui.tab !== 'discover') return;
+  if (!result.ok && refresh) {
+    toastError(result.error);
+    return loadDiscover();
+  }
+  catalog.error = result.error?.message;
+  catalog.data = result.value;
+  if (catalog.data) {
+    if (!catalog.data.feeds.some((f) => f.name === catalog.feed)) catalog.feed = '';
+    if (!catalog.data.skills.some((s) => s.tags?.includes(catalog.tag))) catalog.tag = '';
+  }
+  const pane = document.getElementById('discover');
+  const active = document.activeElement;
+  const expanded = pane.querySelector('.discover-feeds')?.open;
+  pane.innerHTML = renderDiscover(catalog);
+  if (expanded && catalog.data) pane.querySelector('.discover-feeds').open = true;
+  if (refresh && !catalog.data.feeds.some((feed) => feed.lastError)) toast('索引已刷新');
+  if (active.id === 'discover-search') {
+    const input = document.getElementById('discover-search');
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(active.selectionStart, active.selectionEnd);
+  }
+}
+
+async function previewDiscover(entry) {
+  const modal = { type: 'discover', entry, controller: new AbortController() };
+  openModal(modal);
+  try {
+    modal.preview = await api.previewDiscover(entry.key, modal.controller.signal);
+  } catch (error) {
+    modal.error = error.message;
+  }
+  if (ui.modal !== modal) return;
+  renderModalRoot();
+  focusModal();
+}
+
+async function importDiscover() {
+  const { entry, preview } = ui.modal;
+  const result = await withBusy('正在导入到 Hub', entry.name,
+    ({ signal }) => api.importDiscover(entry.key, preview.head, signal), { cancellable: true });
+  if (!result.ok) {
+    if (result.error.name !== 'AbortError') {
+      if (result.error.status === 409) loadDiscover();
+      return setModalError(result.error.message);
+    }
+    closeModal();
+    toastError(result.error);
+    const latest = await withBusy('正在确认导入结果', entry.name, () => api.getState(true));
+    if (!latest.ok) return toastError(latest.error);
+    ui.discover.data = null;
+    applySnapshot(latest.value, { invalidateDetails: true });
+    return;
+  }
+  closeModal();
+  // Update the imported card before rendering the new snapshot and re-reading the local catalog.
+  const current = ui.discover.data?.skills.find((s) => s.key === entry.key);
+  if (current) Object.assign(current, { status: 'installed', rel: result.value.rel });
+  ui.discover.imported = result.value.rel;
+  applySnapshot(result.value.state, { invalidateDetails: true });
+  window.scrollTo(0, 0);
+  toast(result.value.message || '已导入到 Hub');
+}
 
 async function toggleLink(el) {
   if (mutationBusy) return;
@@ -504,6 +592,19 @@ async function handleAction(el) {
     case 'nav':
       goTab(el.dataset.tab, el.dataset.target || null);
       break;
+    case 'read-discover':
+      return loadDiscover();
+    case 'refresh-discover':
+      return loadDiscover(true);
+    case 'clear-discover':
+      Object.assign(ui.discover, { search: '', status: '', feed: '', tag: '' });
+      document.getElementById('discover').innerHTML = renderDiscover(ui.discover);
+      focusSearch();
+      break;
+    case 'preview-discover':
+      return previewDiscover(ui.discover.data.skills.find((s) => s.key === el.dataset.key));
+    case 'import-discover':
+      return importDiscover();
     case 'focus-target':
       if (el.dataset.target && el.dataset.target !== ui.targetFocus) {
         ui.targetFocus = el.dataset.target;
@@ -665,6 +766,8 @@ async function handleAction(el) {
       await syncHub('push');
       break;
     case 'inspect-skill':
+      if (ui.modal?.type === 'discover') closeModal();
+      if (ui.tab === 'discover' && !snapshot.skills.some((s) => s.rel === el.dataset.skill)) await refreshState();
       if (snapshot?.skills.some((skill) => skill.rel === el.dataset.skill)) {
         ui.tab = 'skills';
         ui.search = '';
@@ -928,6 +1031,11 @@ document.addEventListener('change', (event) => {
 document.addEventListener('input', (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
+  if (target.id === 'discover-search' || target.dataset.discoverFilter) {
+    ui.discover[target.dataset.discoverFilter || 'search'] = target.value;
+    document.getElementById('discover-results').innerHTML = renderDiscoverResults(ui.discover);
+    return;
+  }
   if (target.id === 'skill-search') {
     ui.search = target.value;
     updateSkillsResults();
@@ -961,12 +1069,11 @@ document.addEventListener('keydown', (event) => {
   }
 
   if (typing) {
-    if (event.key === 'Escape' && target.id === 'skill-search') {
+    if (event.key === 'Escape' && (target.id === 'skill-search' || target.id === 'discover-search')) {
       if (target.value) {
         event.preventDefault();
         target.value = '';
-        ui.search = '';
-        updateSkillsResults();
+        target.dispatchEvent(new Event('input', { bubbles: true }));
       } else {
         target.blur();
       }
@@ -982,15 +1089,15 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
-  if (event.key === '1' || event.key === '2' || event.key === '3') {
-    const map = { '1': 'skills', '2': 'targets', '3': 'hub' };
+  if (/^[1-4]$/.test(event.key)) {
+    const map = { '1': 'skills', '2': 'targets', '3': 'hub', '4': 'discover' };
     event.preventDefault();
     goTab(map[event.key]);
     return;
   }
   if (event.key === '/') {
     event.preventDefault();
-    if (ui.tab !== 'skills') {
+    if (ui.tab !== 'skills' && ui.tab !== 'discover') {
       goTab('skills');
       requestAnimationFrame(() => focusSearch());
     } else {
@@ -1031,7 +1138,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 function focusSearch() {
-  const input = document.querySelector('#skill-search');
+  const input = document.querySelector('#skill-search, #discover-search');
   if (input instanceof HTMLInputElement) {
     input.focus();
     input.select();
@@ -1198,18 +1305,11 @@ function renderFatal(error) {
 function startPolling() {
   if (pollingStarted) return;
   pollingStarted = true;
-  window.setInterval(async () => {
+  window.setInterval(() => {
     if (!booted || !snapshot || ui.busy || mutationBusy || ui.modal || document.hidden) return;
     const active = document.activeElement;
     if (active && active !== document.body && active !== document.documentElement) return;
-    try {
-      const fresh = await api.getState();
-      if (JSON.stringify(fresh) !== JSON.stringify(snapshot)) {
-        applySnapshot(fresh, { invalidateDetails: true });
-      }
-    } catch {
-      // Background refresh is best-effort; the foreground controls surface errors.
-    }
+    refreshState();
   }, 6000);
 }
 

@@ -36,9 +36,10 @@ type Server struct {
 
 	// mu serialises mutating operations. Reads (state, skill content, diffs)
 	// can proceed while a long network operation is running.
-	mu   sync.Mutex
-	mux  *http.ServeMux
-	root fs.FS
+	mu           sync.Mutex
+	refreshFeeds sync.Mutex
+	mux          *http.ServeMux
+	root         fs.FS
 }
 
 // New builds a local web UI server for one hub and its target directories.
@@ -76,6 +77,10 @@ func NewWithSetup(hub string, targets []string, setup SetupOptions) *Server {
 
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/skill", s.handleSkill)
+	mux.HandleFunc("GET /api/discover", s.handleDiscover)
+	mux.HandleFunc("POST /api/discover/refresh", s.handleDiscover)
+	mux.HandleFunc("POST /api/discover/preview", s.handleDiscoverPreview)
+	mux.HandleFunc("POST /api/discover/import", s.handleDiscoverImport)
 	mux.HandleFunc("GET /api/codex/plugins", s.handleCodexPlugins)
 	mux.HandleFunc("POST /api/codex/plugins", s.handleCodexPlugins)
 	mux.HandleFunc("GET /api/backups", s.handleBackups)

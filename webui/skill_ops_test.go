@@ -16,7 +16,11 @@ import (
 
 func TestSkillOperationGuards(t *testing.T) {
 	handler := New(t.TempDir(), nil).Handler()
-	for _, path := range []string{"/api/backups/restore", "/api/backups/delete", "/api/hub/update-stream", "/api/skill/update", "/api/skill/delete", "/api/hub/prune-manifest"} {
+	for _, path := range []string{
+		"/api/backups/restore", "/api/backups/delete", "/api/hub/update-stream",
+		"/api/skill/update", "/api/skill/delete", "/api/hub/prune-manifest",
+		"/api/discover/refresh", "/api/discover/preview", "/api/discover/import",
+	} {
 		for _, tc := range []struct {
 			host, header, content string
 			want                  int

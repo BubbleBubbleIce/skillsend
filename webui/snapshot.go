@@ -100,6 +100,16 @@ type DiffResponse struct {
 
 var markdownRenderer = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
+func enabledTargets(sk core.Skill, targets []core.Target) []string {
+	enabled := make([]string, 0, len(targets))
+	for i, target := range targets {
+		if sk.Enabled[target.Path] {
+			enabled = append(enabled, strconv.Itoa(i))
+		}
+	}
+	return enabled
+}
+
 func buildSnapshot(st *core.State) Snapshot {
 	home, _ := os.UserHomeDir()
 	snap := Snapshot{
@@ -155,12 +165,6 @@ func buildSnapshot(st *core.State) Snapshot {
 	}
 
 	for _, sk := range st.Skills {
-		enabled := make([]string, 0, len(st.Targets))
-		for i, target := range st.Targets {
-			if sk.Enabled[target.Path] {
-				enabled = append(enabled, strconv.Itoa(i))
-			}
-		}
 		dirty := make([]string, 0, len(sk.Dirty))
 		dirty = append(dirty, sk.Dirty...)
 		snap.Skills = append(snap.Skills, SkillView{
@@ -169,7 +173,7 @@ func buildSnapshot(st *core.State) Snapshot {
 			Rel:         sk.Rel,
 			Label:       sk.Label,
 			Description: sk.Description,
-			Enabled:     enabled,
+			Enabled:     enabledTargets(sk, st.Targets),
 			Dirty:       dirty,
 			Upstream: UpstreamView{
 				Source:      sk.Upstream.Source,

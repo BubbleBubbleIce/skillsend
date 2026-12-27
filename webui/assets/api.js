@@ -36,6 +36,14 @@ async function request(path, { method = 'GET', body, signal, onProgress } = {}) 
 
 export const getState = (afterUpdate = false) => request(afterUpdate ? '/api/state?afterUpdate=1' : '/api/state');
 
+export const discover = () => request('/api/discover');
+export const refreshDiscover = ({ signal }) =>
+  request('/api/discover/refresh', { method: 'POST', body: {}, signal });
+export const previewDiscover = (key, signal) =>
+  request('/api/discover/preview', { method: 'POST', body: { key }, signal });
+export const importDiscover = (key, head, signal) =>
+  request('/api/discover/import', { method: 'POST', body: { key, head }, signal });
+
 export const getSkill = (rel) =>
   request(`/api/skill?rel=${encodeURIComponent(rel)}`);
 
