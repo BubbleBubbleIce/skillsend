@@ -18,6 +18,8 @@ Skillberth 是一个本地 Agent Skills 管理小工具：以一个可自定义�
 - **Clone 导入**：用户在 Hub 页给出明确 Git URL 后触发的显式操作。仓库先 clone 到暂存目录，确认含可识别 Skill 后剥离内层 `.git`、导入 hub 并记录 Upstream。
 - **索引源（Catalog）**：托管在静态 URL 或 Git 仓库的只读 Skill 精选清单，用于发现可信 Skill；订阅配置记录在 hub 根的 `feeds.toml`，缓存存放在 hub 之外。
 - **子路径导入**：从发现结果中显式触发，仅提取上游仓库的指定 `path`（含 `skills/<name>` 等深层子目录）写入 hub 并记录 Upstream；导入与启用分开确认。批量操作按项保留已完成的结果。
+- **个人整理**：桌面和 WebUI 中按 Hub 和 Skill 相对路径保存的收藏、单个自定义分组与标签。与来源分组独立，不更改 Skill 文件或 Upstream。
+- **场景（Profile）**：指定 Skill 与 Target 组合的直链目标状态。未指定的组合保持原状，只有审阅并确认应用后才修改链接。场景和个人整理保存在本机，实际启用状态始终由扫描判定。见[场景设计](docs/profiles-plan.md)。
 
 ## 不变量（invariants）
 
