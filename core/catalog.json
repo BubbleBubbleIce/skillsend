@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "name": "skillberth-curated",
+  "updatedAt": "2026-12-27T14:34:00Z",
+  "skills": [
+    {
+      "id": "anthropics/skills/frontend-design",
+      "name": "frontend-design",
+      "description": "为新页面或现有界面选择字体、色彩和布局，明确视觉方向。",
+      "tags": ["设计", "前端"],
+      "author": "Anthropic",
+      "source": "https://github.com/anthropics/skills",
+      "ref": "main",
+      "path": "skills/frontend-design",
+      "updatedAt": "2026-09-03"
+    },
+    {
+      "id": "openai/skills/gh-fix-ci",
+      "name": "gh-fix-ci",
+      "description": "用 GitHub CLI 定位 PR 上失败的 Actions 检查，整理日志并拟定修复方案。",
+      "tags": ["GitHub", "测试"],
+      "author": "OpenAI",
+      "source": "https://github.com/openai/skills",
+      "ref": "main",
+      "path": "skills/.curated/gh-fix-ci",
+      "updatedAt": "2026-02-02"
+    },
+    {
+      "id": "anthropics/skills/doc-coauthoring",
+      "name": "doc-coauthoring",
+      "description": "从收集背景到读者试读，分阶段协作撰写提案、技术规范和决策文档。",
+      "tags": ["文档", "协作"],
+      "author": "Anthropic",
+      "source": "https://github.com/anthropics/skills",
+      "ref": "main",
+      "path": "skills/doc-coauthoring",
+      "updatedAt": "2025-12-04"
+    },
+    {
+      "id": "openai/skills/jupyter-notebook",
+      "name": "jupyter-notebook",
+      "description": "从模板创建或编辑 Jupyter 笔记本，组织实验步骤、结果与教程。",
+      "tags": ["研究", "Python"],
+      "author": "OpenAI",
+      "source": "https://github.com/openai/skills",
+      "ref": "main",
+      "path": "skills/.curated/jupyter-notebook",
+      "updatedAt": "2026-02-02"
+    },
+    {
+      "id": "anthropics/skills/webapp-testing",
+      "name": "webapp-testing",
+      "description": "用 Playwright 操作本地 Web 应用，检查交互、截图和浏览器日志。",
+      "tags": ["前端", "测试", "Python"],
+      "author": "Anthropic",
+      "source": "https://github.com/anthropics/skills",
+      "ref": "main",
+      "path": "skills/webapp-testing",
+      "updatedAt": "2026-04-20"
+    },
+    {
+      "id": "openai/skills/gh-address-comments",
+      "name": "gh-address-comments",
+      "description": "通过 GitHub CLI 汇总当前分支的 PR 评审意见，逐条处理选定的问题。",
+      "tags": ["GitHub", "协作"],
+      "author": "OpenAI",
+      "source": "https://github.com/openai/skills",
+      "ref": "main",
+      "path": "skills/.curated/gh-address-comments",
+      "updatedAt": "2026-02-02"
+    },
+    {
+      "id": "anthropics/skills/mcp-builder",
+      "name": "mcp-builder",
+      "description": "规划 MCP 工具接口、实现服务端并用示例任务验证工具是否可用。",
+      "tags": ["MCP", "开发"],
+      "author": "Anthropic",
+      "source": "https://github.com/anthropics/skills",
+      "ref": "main",
+      "path": "skills/mcp-builder",
+      "updatedAt": "2026-10-28"
+    },
+    {
+      "id": "openai/skills/figma",
+      "name": "figma",
+      "description": "通过 Figma MCP 获取设计稿、变量和素材，对照设计节点实现界面。",
+      "tags": ["设计", "前端", "MCP"],
+      "author": "OpenAI",
+      "source": "https://github.com/openai/skills",
+      "ref": "main",
+      "path": "skills/.curated/figma",
+      "updatedAt": "2026-03-25"
+    }
+  ]
+}
