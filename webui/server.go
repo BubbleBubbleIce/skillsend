@@ -85,6 +85,10 @@ func NewWithSetup(hub string, targets []string, setup SetupOptions) *Server {
 	s.registerRepository(mux)
 	s.registerFeeds(mux)
 	s.registerFiles(mux)
+	mux.HandleFunc("GET /api/library", s.handleLibrary)
+	mux.HandleFunc("POST /api/library", s.handleLibrary)
+	mux.HandleFunc("POST /api/profiles/preview", s.handleProfile)
+	mux.HandleFunc("POST /api/profiles/apply", s.handleProfile)
 
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/skill", s.handleSkill)

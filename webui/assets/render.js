@@ -1,3 +1,4 @@
+import { libraryBar } from './library.js';
 import {
   activeLinkCount,
   changeMeta,
@@ -6,6 +7,7 @@ import {
   fmtBytes,
   icon,
   initials,
+  itemFor,
   isWebURL,
   kindMeta,
   markTone,
@@ -196,13 +198,14 @@ function renderSkillsView(snapshot, ui, detail) {
         <div class="library-toolbar">
           <label class="search-box">
             ${icon('search', 17)}
-            <input id="skill-search" type="search" placeholder="搜索 Skill、描述或 Upstream…" value="${esc(ui.search)}" autocomplete="off" spellcheck="false" aria-label="搜索 Skills">
+            <input id="skill-search" type="search" placeholder="搜索 Skill、来源、分组或标签…" value="${esc(ui.search)}" autocomplete="off" spellcheck="false" aria-label="搜索 Skills">
             <kbd>/</kbd>
           </label>
           <div class="filter-chips" id="skill-filters" role="group" aria-label="筛选 Skills">
             ${renderSkillFilters(snapshot, ui)}
           </div>
         </div>
+        ${libraryBar(snapshot, ui)}
         <div id="skill-results">${renderSkillResults(snapshot, ui)}</div>
       </section>
       <aside class="inspector ${ui.inspectorOpen ? 'is-open' : ''}" id="inspector-root" aria-label="Skill 详情">
@@ -231,7 +234,7 @@ export function renderSkillFilters(snapshot, ui) {
 export function renderSkillResults(snapshot, ui) {
   if (snapshot.skills.length === 0) return '';
   const visible = visibleSkills(snapshot, ui);
-  const hasFilter = !!ui.search.trim() || ui.filter !== 'all';
+  const hasFilter = ui.favorites || ui.group === null || ui.group || ui.tag || !!ui.search.trim() || ui.filter !== 'all';
   const searchNote = ui.search.trim() ? `<span class="query-note">搜索 “${esc(ui.search.trim())}”</span>` : '';
   const clear = hasFilter
     ? `<button class="text-btn" data-action="clear-filters">清除</button>`
@@ -294,6 +297,7 @@ function renderSkillGroup(snapshot, ui, source, group, visibleCount) {
 }
 
 function renderSkillRow(snapshot, ui, skill) {
+  const item = itemFor(ui.library, skill.rel);
   const selected = ui.selectedRel === skill.rel;
   const pills = snapshot.targets
     .map((target) => {
@@ -322,12 +326,15 @@ function renderSkillRow(snapshot, ui, skill) {
     <span class="skill-mark ${markTone(skill.rel)}">${esc(initials(skill.label))}</span>
     <div class="skill-main">
       <div class="skill-title-row">
-        <span class="skill-title">${esc(skill.label)}</span>${badges.join('')}
+        <span class="skill-title">${esc(skill.label)}</span>
+        ${item.group ? `<span class="mini-badge tone-info org-label">${esc(item.group)}</span>` : ''}
+        ${badges.join('')}
       </div>
       <p class="skill-desc">${esc(skill.description || 'SKILL.md 里没有写 description')}</p>
     </div>
     <div class="skill-targets">${pills}</div>
-    <span class="skill-chevron">${icon('chevronRight', 16)}</span>
+    <button class="star" data-action="star" data-skill="${esc(skill.rel)}" aria-label="收藏 ${esc(skill.label)}"
+      title="${item.favorite ? '取消收藏' : '收藏'}" aria-pressed="${!!item.favorite}" ${ui.library ? '' : 'disabled'}>${icon('star', 15)}</button>
   </div>`;
 }
 
@@ -379,6 +386,7 @@ export function renderInspectorInner(snapshot, ui, detail) {
     ? `<p class="inline-note tone-warn">${icon('alert', 14)}<span>Target 目录不存在，Skillberth 不会自动创建它${missingTargets.length === 1 ? `：<code>${esc(missingTargets[0].path)}</code>` : '。'}</span></p>`
     : '';
 
+  const personal = itemFor(ui.library, skill.rel);
   const upstream = skill.upstream || {};
   const source = upstream.source || '';
   const sourceMarkup = source
@@ -423,9 +431,11 @@ export function renderInspectorInner(snapshot, ui, detail) {
       </div>
       <div class="skill-file-tools">
         <button class="text-btn" data-action="local-files">${icon('folder', 14)}浏览文件</button>
+        ${ui.library ? '<button class="text-btn" data-action="organize">分组与标签</button>' : ''}
         <button class="text-btn" data-action="copy-path">复制路径</button>
         ${ui.desktop ? '<button class="text-btn" data-action="reveal-skill">在 Finder 中显示</button>' : ''}
       </div>
+      ${personal.group || personal.tags?.length ? `<div class="org-details">${esc([personal.group, ...(personal.tags || []).map(t => '#' + t)].filter(Boolean).join(' · '))}</div>` : ''}
       <p class="detail-description">${esc(skill.description || 'SKILL.md 里没有写 description。')}</p>
       ${statusBits.length ? `<div class="status-row">${statusBits.join('')}</div>` : ''}
 

@@ -1,8 +1,9 @@
+import { readLibrary, editLibrary, organize, openProfiles } from './library.js';
 import * as api from './api.js';
 import { openFeeds } from './feeds.js';
 import { openFiles } from './files.js';
 import { openRepository } from './repository.js';
-import { esc, fmtBytes, icon, shortPath, visibleSkills } from './lib.js';
+import { esc, fmtBytes, icon, itemFor, shortPath, visibleSkills } from './lib.js';
 import { renderDiscover, renderDiscoverResults } from './discover.js';
 import {
   renderApp,
@@ -20,6 +21,7 @@ const toastRoot = document.getElementById('toasts');
 
 const ui = {
   tab: readTab(),
+  favorites: false, group: '', tag: '', library: null,
   filter: 'all',
   search: '',
   discover: { search: '', status: '', feed: '', tag: '' },
@@ -52,8 +54,48 @@ function readTab() {
   return match ? match[1] : 'skills';
 }
 
+function resetFilters() {
+  Object.assign(ui, { search: '', filter: 'all', favorites: false, group: '', tag: '' });
+}
+
+async function rescan() {
+  await loadPersonal();
+  renderAll();
+  await refreshState(true);
+}
+
+async function loadPersonal() {
+  try {
+    ui.library = await readLibrary();
+  } catch (error) {
+    ui.library = null;
+    toastError(error);
+  }
+}
+
+async function savePersonal(edit) {
+  if (mutationBusy) throw new Error('正在保存，请稍候');
+  mutationBusy = true;
+  try {
+    ui.library = await editLibrary(ui.library.revision, edit);
+    renderAll();
+    return ui.library;
+  } catch (error) {
+    if (error.status === 409) {
+      await loadPersonal();
+      renderAll();
+    }
+    throw error;
+  } finally {
+    mutationBusy = false;
+  }
+}
+
 function normalizeSelection() {
   if (!snapshot) return;
+  const items = snapshot.skills.map(s => itemFor(ui.library, s.rel));
+  if (ui.group && !items.some(i => i.group === ui.group)) ui.group = '';
+  if (ui.tag && !items.some(i => i.tags?.includes(ui.tag))) ui.tag = '';
   const visible = visibleSkills(snapshot, ui);
   if (
     !ui.selectedRel ||
@@ -487,7 +529,8 @@ async function inspectSkill(rel) {
   closeModal();
   if (!snapshot.skills.some((s) => s.rel === rel)) await refreshState();
   if (!snapshot.skills.some((s) => s.rel === rel)) return toast('Hub 中找不到这个 Skill', 'error');
-  Object.assign(ui, { tab: 'skills', search: '', filter: 'all', selectedRel: rel, inspectorOpen: true });
+  resetFilters();
+  Object.assign(ui, { tab: 'skills', selectedRel: rel, inspectorOpen: true });
   renderAll({ preserveScroll: false });
   window.scrollTo(0, 0);
 }
@@ -653,6 +696,31 @@ async function handleAction(el) {
     case 'nav':
       goTab(el.dataset.tab, el.dataset.target || null);
       break;
+    case 'star': {
+      const rel = el.dataset.skill;
+      const item = itemFor(ui.library, rel);
+      await savePersonal({ action: 'organize', skill: rel, item: { ...item, favorite: !item.favorite } });
+      const star = document.querySelector(`.star[data-skill="${cssEscape(rel)}"]`);
+      star?.focus({ preventScroll: true });
+      return;
+    }
+    case 'favorites':
+      ui.favorites = !ui.favorites;
+      return renderAll();
+    case 'organize':
+      return organize(snapshot, ui.library, ui.selectedRel, savePersonal);
+    case 'profiles': {
+      const fresh = await withBusy('读取场景', '', () => Promise.all([api.getState(), readLibrary()]));
+      if (!fresh.ok) return toastError(fresh.error);
+      [snapshot, ui.library] = fresh.value;
+      renderAll();
+      return openProfiles(snapshot, ui.library, savePersonal, async count => {
+        try {
+          applySnapshot(await api.getState());
+          toast(`场景已应用，已更改 ${count} 条链接`);
+        } catch (error) { toastError(error); }
+      });
+    }
     case 'manage-feeds':
       return openFeeds(async () => {
         applySnapshot(await api.getState());
@@ -724,8 +792,7 @@ async function handleAction(el) {
       }
       break;
     case 'clear-filters':
-      ui.search = '';
-      ui.filter = 'all';
+      resetFilters();
       renderAll({ preserveScroll: false });
       break;
     case 'close-inspector':
@@ -876,8 +943,7 @@ async function handleAction(el) {
       openModal({ type: 'help' });
       break;
     case 'refresh':
-      await refreshState(true);
-      break;
+      return rescan();
     case 'close-modal':
       closeModal();
       break;
@@ -1109,6 +1175,10 @@ document.addEventListener('submit', (event) => {
 document.addEventListener('change', (event) => {
   if (event.target.closest?.('dialog') || document.querySelector('dialog[open]')) return;
   const radio = event.target;
+  if (radio.dataset.libraryFilter) {
+    ui[radio.dataset.libraryFilter] = radio.selectedOptions[0].hasAttribute('data-ungrouped') ? null : radio.value;
+    return renderAll();
+  }
   if (radio.matches('[name="targets"]')) {
     radio.form.querySelector('[type="submit"]').disabled = !radio.form.querySelector(':checked');
     return;
@@ -1217,7 +1287,7 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key === 'r') {
     event.preventDefault();
-    refreshState(true);
+    if (booted) rescan().catch(toastError);
     return;
   }
   if (event.key === '?') {
@@ -1278,6 +1348,7 @@ async function boot() {
     ui.version = info.version;
     snapshot = await api.getState();
     normalizeSelection();
+    await loadPersonal();
     booted = true;
     renderAll({ preserveScroll: false });
     window.scrollTo(0, 0);
@@ -1377,6 +1448,7 @@ async function handleSetup(form) {
     const data = await api.setup(hub);
     snapshot = data.state;
     detailCache.clear();
+    await loadPersonal();
     booted = true;
     normalizeSelection();
     renderAll({ preserveScroll: false });

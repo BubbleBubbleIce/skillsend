@@ -2,6 +2,7 @@
 // step: every helper is plain ES module code embedded in the Go binary.
 
 const ICONS = {
+  star: '<path d="m12 2 3.1 6.5 7 1-5.1 5 1.2 7L12 18l-6.2 3.5 1.2-7-5.1-5 7-1Z"/>',
   layers:
     '<path d="M12 3 3 7.5l9 4.5 9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
   robot:
@@ -181,7 +182,7 @@ export function staleNote(stale) {
   return { tone: 'muted', label: '未知', detail: '暂时无法判断' };
 }
 
-export function skillMatches(skill, query) {
+export function skillMatches(skill, query, item) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return true;
   const haystack = [
@@ -189,6 +190,7 @@ export function skillMatches(skill, query) {
     skill.name,
     skill.rel,
     skill.description,
+    item?.group, ...(item?.tags || []),
     skill.source || skill.upstream?.source || '',
   ]
     .join('\n')
@@ -209,10 +211,17 @@ export function matchesFilter(skill, filter) {
   }
 }
 
+export function itemFor(library, rel) {
+  return library && Object.hasOwn(library.items, rel) ? library.items[rel] : {};
+}
+
 export function visibleSkills(snapshot, ui) {
-  return snapshot.skills.filter(
-    (skill) => matchesFilter(skill, ui.filter) && skillMatches(skill, ui.search),
-  );
+  return snapshot.skills.filter(skill => {
+    const item = itemFor(ui.library, skill.rel);
+    return (!ui.favorites || item.favorite) && (ui.group === null ? !item.group : !ui.group || ui.group === item.group)
+      && (!ui.tag || item?.tags?.includes(ui.tag))
+      && matchesFilter(skill, ui.filter) && skillMatches(skill, ui.search, item);
+  });
 }
 
 export function filterCounts(snapshot) {
