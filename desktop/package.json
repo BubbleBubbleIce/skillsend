@@ -1,0 +1,16 @@
+{
+  "name": "skillsend-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tauri desktop shell for Skillberth",
+  "scripts": {
+    "icons": "node scripts/build-icons.mjs",
+    "sidecar": "node scripts/build-sidecar.mjs",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

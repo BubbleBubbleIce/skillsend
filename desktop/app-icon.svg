@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="light" x2="0.35" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".55" stop-color="#fff" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#69232a" stop-opacity=".2"/>
+    </linearGradient>
+    <linearGradient id="sunset" x1=".22" y1="0" x2=".73" y2="1">
+      <stop stop-color="#ffab55"/>
+      <stop offset=".46" stop-color="#ff712e"/>
+      <stop offset="1" stop-color="#ec3d21"/>
+    </linearGradient>
+    <linearGradient id="night" x2=".45" y2="1">
+      <stop stop-color="#3a526e"/>
+      <stop offset="1" stop-color="#101626"/>
+    </linearGradient>
+    <linearGradient id="paper" x1=".8" y1=".1" x2=".4" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff1dc"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".85" y1=".1" x2=".3" y2="1">
+      <stop stop-color="#fff5d8"/>
+      <stop offset="1" stop-color="#ffae68"/>
+    </linearGradient>
+    <path id="tile" d="M512 100H380C272 100 219 107 169 150C117 195 100 250 100 379V645C100 774 117 829 169 874C219 917 272 924 380 924H644C752 924 805 917 855 874C907 829 924 774 924 645V379C924 250 907 195 855 150C805 107 752 100 644 100Z"/>
+  </defs>
+  <use href="#tile" fill="url(#night)" stroke="url(#light)" stroke-width="6"/>
+  <g transform="rotate(-12 512 512)">
+    <rect x="276" y="250" width="460" height="452" rx="90" fill="url(#paper)"/>
+    <rect x="276" y="325" width="460" height="430" rx="90" fill="url(#fold)" stroke="#313447" stroke-width="14"/>
+    <rect x="276" y="400" width="460" height="390" rx="86" fill="url(#sunset)" stroke="#242e40" stroke-width="14"/>
+    <path d="M506 475Q523 580 631 595Q523 610 506 715Q489 610 381 595Q489 580 506 475Z" fill="white" stroke="white" stroke-linejoin="round" stroke-width="14"/>
+  </g>
+</svg>

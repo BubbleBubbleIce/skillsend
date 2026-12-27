@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Skillberth",
+  "version": "0.1.0",
+  "identifier": "com.skillberth.desktop",
+  "build": {
+    "beforeDevCommand": "node scripts/build-sidecar.mjs",
+    "beforeBuildCommand": "node scripts/build-sidecar.mjs",
+    "frontendDist": "../src"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Skillberth",
+        "width": 1000,
+        "height": 650,
+        "minWidth": 900,
+        "minHeight": 560,
+        "center": true,
+        "resizable": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "A local Agent Skills library",
+    "longDescription": "Skillberth is a local-first manager for Agent Skills backed by a git Hub and per-skill links into each Target.",
+    "externalBin": ["binaries/skillsend"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}
