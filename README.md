@@ -16,7 +16,7 @@ CLI/TUI 是一个 Go + Bubble Tea 单二进制，冷启动几十毫秒。另有�
 
 ## 安装
 
-**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.4.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.4.0/Skillberth_0.4.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。
+**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.5.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.5.0/Skillberth_0.5.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。
 
 ### 命令行与终端版
 
@@ -109,6 +109,14 @@ skillsend ui --addr 127.0.0.1:49856
 ```
 
 它只监听回环地址并校验 Host、自定义请求头与 `Content-Type`，不会暴露到局域网。`skillsend` 默认入口仍是 TUI；`skillsend ui` 与桌面版适合作为图形界面的开发/排障入口。首次启动若没有有效 Hub 配置，界面内会显示设置页。
+
+### 个人整理与场景切换（v0.5.0）
+
+- 在 **Skills** 列表点击星标收藏。选择 Skill，打开「分组与标签」，输入一个分组和多个以逗号分隔的标签。组合使用收藏、分组、标签、链接状态和搜索，或选择「未分组」查找待整理的 Skill。来源组的开关仍作用于整个来源。
+- 点击 **场景**，从当前开关创建或新建空白场景。按 Skill 和 Target 选择「启用」「停用」「保持」。保存不会改变链接。「预览并切换」列出路径与冲突，确认后才执行。删除场景不会移除现有链接。
+- 场景只操作标准直链。执行前若发现配置或待操作链接有变化，需要重新预览。跨目录执行中遇到错误时会报告已完成的数量。个人设置按本机 Hub 路径存放在 `~/.config/skillsend/libraries/`，不参与 Hub 的 Git 同步。
+
+详见[场景设计和验收条件](docs/profiles-plan.md)。
 
 ### 从仓库挑选 Skill（v0.4.0）
 
