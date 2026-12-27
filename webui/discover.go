@@ -57,22 +57,29 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		failOperation(w, err)
 		return
 	}
-	st, err := core.Scan(s.hub, s.targets)
+	items, err := s.discoveryStatus(catalog.Skills)
 	if err != nil {
 		failOperation(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, discoverResponse{Feeds: catalog.Feeds, Skills: items})
+}
+
+func (s *Server) discoveryStatus(entries []core.CatalogSkill) ([]discoverItem, error) {
+	st, err := core.Scan(s.hub, s.targets)
+	if err != nil {
+		return nil, err
+	}
 	manifest, err := core.LoadManifest(st.Hub)
 	if err != nil {
-		failOperation(w, err)
-		return
+		return nil, err
 	}
 	local := make(map[string]core.Skill, len(st.Skills))
 	for _, sk := range st.Skills {
 		local[sk.Name] = sk
 	}
-	out := discoverResponse{Feeds: catalog.Feeds, Skills: make([]discoverItem, 0, len(catalog.Skills))}
-	for _, entry := range catalog.Skills {
+	out := make([]discoverItem, 0, len(entries))
+	for _, entry := range entries {
 		item := discoverItem{CatalogSkill: entry, Key: catalogKey(entry), Status: "available"}
 		sk, found := local[entry.Name]
 		_, reserved := manifest.Get(entry.Name)
@@ -87,9 +94,9 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 				item.Status = "conflict"
 			}
 		}
-		out.Skills = append(out.Skills, item)
+		out = append(out, item)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 func (s *Server) discoverEntry(w http.ResponseWriter, r *http.Request, key string) (core.ImportSkillRequest, bool) {
@@ -131,7 +138,7 @@ func (s *Server) handleDiscoverPreview(w http.ResponseWriter, r *http.Request) {
 		failOperation(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, preview)
+	writeJSON(w, http.StatusOK, reviewedFiles(entry, preview))
 }
 
 func (s *Server) handleDiscoverImport(w http.ResponseWriter, r *http.Request) {

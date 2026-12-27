@@ -50,6 +50,8 @@ func New(hub string, targets []string) *Server {
 // SetupOptions carries the main package's config adapter into the web layer,
 // without making webui depend on the executable's config file code.
 type SetupOptions struct {
+	Version      string
+	Desktop      bool
 	SuggestedHub string
 	Reason       string
 	Save         func(string) error
@@ -74,6 +76,15 @@ func NewWithSetup(hub string, targets []string, setup SetupOptions) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /assets/{name}", s.handleAsset)
+	mux.HandleFunc("GET /api/app", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"version": setup.Version, "desktop": setup.Desktop})
+	})
+	if setup.Desktop {
+		mux.HandleFunc("POST /api/desktop", s.handleDesktop)
+	}
+	s.registerRepository(mux)
+	s.registerFeeds(mux)
+	s.registerFiles(mux)
 
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/skill", s.handleSkill)

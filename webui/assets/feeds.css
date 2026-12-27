@@ -1,0 +1,32 @@
+.feed-manager.modal { padding: 0; color: var(--ink); }
+.feed-manager:not([open]) { display: none; }
+.feed-manager::backdrop { background: var(--backdrop); backdrop-filter: blur(4px); }
+.feed-manager .modal-body { overflow-wrap: anywhere; }
+.feed-manager .modal-foot { align-items: center; flex-wrap: wrap; }
+.feed-manager [role="status"] { flex: 1 1 130px; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.feed-manager [role="status"].feed-error { color: var(--danger); }
+.feed-manager .field-label { text-transform: none; }
+.feed-manager [data-feed="test"] { margin-right: auto; }
+.feed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.feed-info { flex: 1 1 230px; min-width: 0; }
+.feed-info strong { margin-right: 5px; font-size: 14px; }
+.feed-info .quiet { margin-left: 5px; font-size: 12px; }
+.feed-info code {
+  display: block;
+  margin-top: 3px;
+  font: 11px/1.5 var(--mono);
+  color: var(--ink-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.feed-info p { color: var(--warn); font-size: 12px; margin: 6px 0 0; }
+.feed-actions { display: flex; align-items: center; gap: 4px; }
+.feed-actions [data-feed="remove"]:hover { color: var(--danger); background: var(--danger-bg); }

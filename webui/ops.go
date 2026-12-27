@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,6 +31,7 @@ func (e *targetMissingError) Error() string {
 func (e *targetMissingError) Is(target error) bool { return target == errTargetMissing }
 
 type opResponse struct {
+	Imported  []string      `json:"imported,omitempty"`
 	Message   string        `json:"message,omitempty"`
 	Rel       string        `json:"rel,omitempty"`
 	State     *Snapshot     `json:"state,omitempty"`
@@ -569,7 +571,13 @@ func (s *Server) handleClone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	message := "已从 Git 导入 " + strings.Join(names, "、")
-	respondWithState(w, st, message)
+	var imported []string
+	for _, sk := range st.Skills {
+		if slices.Contains(names, sk.Name) {
+			imported = append(imported, sk.Rel)
+		}
+	}
+	writeJSON(w, http.StatusOK, opResponse{Message: message, State: ptrSnapshot(buildSnapshot(st)), Imported: imported})
 }
 
 func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {

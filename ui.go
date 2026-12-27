@@ -45,7 +45,10 @@ func runUI(args []string) error {
 	}
 	defer listener.Close()
 
+	desktop := *exitOnStdin && runtime.GOOS == "darwin" && os.Getenv("SKILLBERTH_DESKTOP") != ""
 	web := webui.NewWithSetup(hub, DefaultTargets(), webui.SetupOptions{
+		Version:      version,
+		Desktop:      desktop,
 		SuggestedHub: suggestedHub,
 		Reason:       setupReason,
 		Save: func(path string) error {

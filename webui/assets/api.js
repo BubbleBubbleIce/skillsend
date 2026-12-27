@@ -1,4 +1,4 @@
-async function request(path, { method = 'GET', body, signal, onProgress } = {}) {
+export async function request(path, { method = 'GET', body, signal, onProgress } = {}) {
   const headers = { Accept: 'application/json' };
   const init = { method, headers, signal, cache: 'no-store' };
   if (method !== 'GET') {
@@ -87,7 +87,7 @@ async function readUpdateStream(response, onProgress) {
         if (event.type === 'done') return event;
         if (event.type === 'progress') onProgress(event);
       }
-      if (done) throw new Error('更新连接中断，未收到结果。');
+      if (done) throw new Error('连接中断，未收到结果。');
     }
   } finally {
     reader.releaseLock();

@@ -1,4 +1,7 @@
 import * as api from './api.js';
+import { openFeeds } from './feeds.js';
+import { openFiles } from './files.js';
+import { openRepository } from './repository.js';
 import { esc, fmtBytes, icon, shortPath, visibleSkills } from './lib.js';
 import { renderDiscover, renderDiscoverResults } from './discover.js';
 import {
@@ -473,7 +476,65 @@ async function importDiscover() {
   ui.discover.imported = result.value.rel;
   applySnapshot(result.value.state, { invalidateDetails: true });
   window.scrollTo(0, 0);
-  toast(result.value.message || '已导入到 Hub');
+  openModal({ type: 'activate', rels: [result.value.rel] });
+}
+
+function desktop(action, rel) {
+  return api.request('/api/desktop', { method: 'POST', body: { action, rel } });
+}
+
+async function inspectSkill(rel) {
+  closeModal();
+  if (!snapshot.skills.some((s) => s.rel === rel)) await refreshState();
+  if (!snapshot.skills.some((s) => s.rel === rel)) return toast('Hub 中找不到这个 Skill', 'error');
+  Object.assign(ui, { tab: 'skills', search: '', filter: 'all', selectedRel: rel, inspectorOpen: true });
+  renderAll({ preserveScroll: false });
+  window.scrollTo(0, 0);
+}
+
+function browseRepository(origin) {
+  closeModal();
+  return openRepository(origin, {
+    onInspect: inspectSkill,
+    async onImported(rels) {
+      const fresh = await withBusy('正在确认导入结果', '', () => api.getState(true));
+      if (!fresh.ok) return toastError(fresh.error);
+      applySnapshot(fresh.value, { invalidateDetails: true });
+      if (rels.length) openModal({ type: 'activate', rels });
+    },
+  });
+}
+
+async function activateImported(form) {
+  const modal = ui.modal;
+  modal.selected = new FormData(form).getAll('targets');
+  if (!modal.selected.length) return;
+  const result = await withBusy('正在启用 Skill', '', async ({ setDetail }) => {
+    const errors = [];
+    let state = snapshot;
+    for (const id of modal.selected) {
+      const target = state.targets.find((t) => t.id === id);
+      for (const rel of modal.rels) {
+        if (state.skills.find((s) => s.rel === rel)?.enabled.includes(id)) continue;
+        const label = rel + ' · ' + target.label;
+        setDetail(label);
+        try {
+          state = (await api.setLink(rel, id, true)).state;
+        } catch (error) {
+          errors.push(label + ' — ' + error.message);
+        }
+      }
+    }
+    return { state, errors };
+  });
+  if (!result.ok) return toastError(result.error);
+  modal.errors = result.value.errors;
+  if (!modal.errors.length) {
+    closeModal();
+    toast('已在所选 Target 启用');
+  }
+  applySnapshot(result.value.state);
+  if (modal.errors.length) focusModal();
 }
 
 async function toggleLink(el) {
@@ -591,6 +652,45 @@ async function handleAction(el) {
   switch (action) {
     case 'nav':
       goTab(el.dataset.tab, el.dataset.target || null);
+      break;
+    case 'manage-feeds':
+      return openFeeds(async () => {
+        applySnapshot(await api.getState());
+        await ui.discover.pending;
+      });
+    case 'browse-repo':
+      return browseRepository(ui.modal?.entry || (ui.tab === 'skills'
+        ? snapshot.skills.find((sk) => sk.rel === ui.selectedRel).upstream : {}));
+    case 'remote-files':
+      return openFiles({ entry: ui.modal.entry, preview: ui.modal.preview });
+    case 'local-files': {
+      const rel = ui.selectedRel;
+      return openFiles({ rel, onReveal: ui.desktop ? () => desktop('reveal', rel) : undefined });
+    }
+    case 'choose-hub': {
+      el.disabled = true;
+      try {
+        const { path } = await desktop('choose');
+        if (path) document.querySelector('#setup-hub').value = path;
+      } finally {
+        el.disabled = false;
+      }
+      break;
+    }
+    case 'open-hub':
+      return desktop('hub');
+    case 'reveal-skill':
+      return desktop('reveal', ui.selectedRel);
+    case 'open-document':
+      return desktop('document', ui.selectedRel);
+    case 'copy-path': {
+      const path = ui.modal?.type === 'about' ? snapshot.hub : snapshot.hub.replace(/\/$/, '') + '/' + ui.selectedRel;
+      await navigator.clipboard.writeText(path);
+      toast('已复制路径');
+      break;
+    }
+    case 'about':
+      openModal({ type: 'about' });
       break;
     case 'read-discover':
       return loadDiscover();
@@ -744,6 +844,8 @@ async function handleAction(el) {
     case 'open-remove':
       openModal({ type: 'remove-link', targetId: el.dataset.target, entry: el.dataset.entry });
       break;
+    case 'clone-all':
+      return cloneAll(document.querySelector('#clone-url').value.trim());
     case 'open-clone':
       openModal({ type: 'clone', url: '', error: '' });
       break;
@@ -766,18 +868,7 @@ async function handleAction(el) {
       await syncHub('push');
       break;
     case 'inspect-skill':
-      if (ui.modal?.type === 'discover') closeModal();
-      if (ui.tab === 'discover' && !snapshot.skills.some((s) => s.rel === el.dataset.skill)) await refreshState();
-      if (snapshot?.skills.some((skill) => skill.rel === el.dataset.skill)) {
-        ui.tab = 'skills';
-        ui.search = '';
-        ui.filter = 'all';
-        ui.selectedRel = el.dataset.skill;
-        ui.inspectorOpen = true;
-        renderAll({ preserveScroll: false });
-        window.scrollTo(0, 0);
-      }
-      break;
+      return inspectSkill(el.dataset.skill);
     case 'toggle-theme':
       toggleTheme();
       break;
@@ -928,28 +1019,22 @@ async function handleSubmit(form) {
     return;
   }
 
+  if (type === 'activate') return activateImported(form);
   if (type === 'clone') {
-    const modal = ui.modal;
-    const url = String(new FormData(form).get('url') || '').trim();
-    modal.url = url;
-    if (!url) {
-      setModalError('请输入 Git URL');
-      return;
-    }
-    const result = await withBusy(
-      '正在克隆并导入 Skill',
-      '浅克隆到暂存目录，识别 SKILL.md 后导入为 Hub 里的普通目录',
-      () => api.clone(url),
-    );
-    if (!result.ok) {
-      setModalError(result.error.message);
-      return;
-    }
-    ui.modal = null;
-    lastFocus = null;
-    applySnapshot(result.value.state, { invalidateDetails: true });
-    toast(result.value.message || '已导入', 'success');
+    const source = form.elements.url.value.trim();
+    if (!source) return setModalError('请输入 Git URL');
+    if (!source.startsWith('https://')) return setModalError('请选择公开 HTTPS 仓库，其他 Git 地址可使用整仓导入。');
+    return browseRepository({ source });
   }
+}
+
+async function cloneAll(url) {
+  if (!url) return setModalError('请输入 Git URL');
+  const result = await withBusy('正在克隆并导入 Skill', '整仓克隆后导入 Hub', () => api.clone(url));
+  if (!result.ok) return setModalError(result.error.message);
+  closeModal();
+  applySnapshot(result.value.state, { invalidateDetails: true });
+  openModal({ type: 'activate', rels: result.value.imported });
 }
 
 // ---------------------------------------------------------------------------
@@ -957,6 +1042,7 @@ async function handleSubmit(form) {
 // ---------------------------------------------------------------------------
 
 document.addEventListener('click', (event) => {
+  if (event.target.closest?.('dialog') || document.querySelector('dialog[open]')) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
 
@@ -1009,6 +1095,7 @@ modalRoot.addEventListener('toggle', async (event) => {
 }, true);
 
 document.addEventListener('submit', (event) => {
+  if (event.target.closest?.('dialog') || document.querySelector('dialog[open]')) return;
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || !form.dataset.form) return;
   event.preventDefault();
@@ -1020,7 +1107,12 @@ document.addEventListener('submit', (event) => {
 });
 
 document.addEventListener('change', (event) => {
+  if (event.target.closest?.('dialog') || document.querySelector('dialog[open]')) return;
   const radio = event.target;
+  if (radio.matches('[name="targets"]')) {
+    radio.form.querySelector('[type="submit"]').disabled = !radio.form.querySelector(':checked');
+    return;
+  }
   if (!radio.matches('.group-targets input')) return;
   ui.groupTargets.set(radio.dataset.source, radio.value);
   updateSkillsResults(true);
@@ -1029,6 +1121,7 @@ document.addEventListener('change', (event) => {
 });
 
 document.addEventListener('input', (event) => {
+  if (event.target.closest?.('dialog') || document.querySelector('dialog[open]')) return;
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
   if (target.id === 'discover-search' || target.dataset.discoverFilter) {
@@ -1052,6 +1145,7 @@ document.addEventListener('input', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.target.closest?.('dialog') || document.querySelector('dialog[open]')) return;
   if (ui.busy) return;
   const target = event.target;
   const typing =
@@ -1179,8 +1273,10 @@ window.addEventListener('hashchange', () => {
 
 async function boot() {
   try {
-    const state = await api.getState();
-    snapshot = state;
+    const info = await api.request('/api/app');
+    ui.desktop = info.desktop;
+    ui.version = info.version;
+    snapshot = await api.getState();
     normalizeSelection();
     booted = true;
     renderAll({ preserveScroll: false });
@@ -1228,7 +1324,10 @@ function renderSetup(payload) {
         ${reason}
         <form data-form="setup" class="setup-form">
           <label class="field-label" for="setup-hub">Hub directory</label>
-          <input id="setup-hub" name="hub" type="text" value="${esc(suggested)}" placeholder="/Users/you/my_dev/skills" autocomplete="off" spellcheck="false" autofocus>
+          <div class="setup-path">
+            <input id="setup-hub" name="hub" type="text" value="${esc(suggested)}" placeholder="/Users/you/my_dev/skills" autocomplete="off" spellcheck="false" autofocus>
+            ${ui.desktop ? '<button class="btn btn-ghost" type="button" data-action="choose-hub">选择文件夹</button>' : ''}
+          </div>
           <p class="field-help">路径会保存到 <code>~/.config/skillsend/config.toml</code>。Skillberth 不会复制 Skill，也不会自动创建 Target 目录。</p>
           <p class="form-error" id="setup-error" hidden></p>
           <button class="btn btn-primary setup-submit" type="submit">${icon('arrowRight', 16)}<span>打开这个 Hub</span></button>
@@ -1306,7 +1405,7 @@ function startPolling() {
   if (pollingStarted) return;
   pollingStarted = true;
   window.setInterval(() => {
-    if (!booted || !snapshot || ui.busy || mutationBusy || ui.modal || document.hidden) return;
+    if (!booted || !snapshot || ui.busy || mutationBusy || ui.modal || document.hidden || document.querySelector('dialog[open]')) return;
     const active = document.activeElement;
     if (active && active !== document.body && active !== document.documentElement) return;
     refreshState();

@@ -79,6 +79,8 @@ function renderSidebar(snapshot, ui) {
         <code>${esc(shortPath(snapshot.hub, snapshot.home))}</code>
       </div>
       <div class="rail-tools">
+        ${ui.desktop ? `<button class="rail-tool" data-action="open-hub" title="在 Finder 中打开 Hub" aria-label="打开 Hub">${icon('folder', 17)}</button>` : ''}
+        <button class="rail-tool" data-action="about" title="关于 Skillberth" aria-label="关于 Skillberth">${icon('info', 17)}</button>
         <button class="rail-tool" data-action="toggle-theme" title="切换主题 (t)" aria-label="切换主题">
           ${icon(ui.theme === 'dark' ? 'sun' : 'moon', 17)}
         </button>
@@ -124,6 +126,8 @@ function renderView(snapshot, ui, detail) {
     const heading = renderPageHeading({
       number: '04', eyebrow: 'Catalog', title: 'Discover', titleId: 'discover-title',
       lede: '浏览本地索引，预览上游文件后只导入需要的 Skill。',
+      actions: `<button class="btn btn-ghost" data-action="manage-feeds">${icon('layers', 15)}管理索引源</button>
+        <button class="btn btn-primary" data-action="browse-repo">${icon('branch', 15)}浏览 Git 仓库</button>`,
     });
     return `<section class="view view-discover" aria-label="Discover">${heading}<div id="discover">${renderDiscover(ui.discover)}</div></section>`;
   }
@@ -401,7 +405,7 @@ export function renderInspectorInner(snapshot, ui, detail) {
   } else if (detail.status === 'ready') {
     doc = detail.data.html
       ? `<article class="prose">${detail.data.html}</article>`
-      : `<p class="quiet">这个 SKILL.md 是空的。</p>`;
+      : `<p class="quiet">${esc(detail.data.unavailable || '这个 SKILL.md 是空的。')}</p>`;
   }
 
   const docMeta = detail && detail.status === 'ready'
@@ -416,6 +420,11 @@ export function renderInspectorInner(snapshot, ui, detail) {
           <h2>${esc(skill.label)}</h2>
           <div class="identity-path">${esc(skill.rel)}</div>
         </div>
+      </div>
+      <div class="skill-file-tools">
+        <button class="text-btn" data-action="local-files">${icon('folder', 14)}浏览文件</button>
+        <button class="text-btn" data-action="copy-path">复制路径</button>
+        ${ui.desktop ? '<button class="text-btn" data-action="reveal-skill">在 Finder 中显示</button>' : ''}
       </div>
       <p class="detail-description">${esc(skill.description || 'SKILL.md 里没有写 description。')}</p>
       ${statusBits.length ? `<div class="status-row">${statusBits.join('')}</div>` : ''}
@@ -433,11 +442,12 @@ export function renderInspectorInner(snapshot, ui, detail) {
         ${sourceMarkup}
         ${upstream.path ? `<code class="quiet">${esc(upstream.path)}</code>` : ''}
         ${staleBlock}
+        ${source.startsWith('https://') ? `<button class="text-btn same-repo" data-action="browse-repo">${icon('branch', 14)}浏览同仓 Skill</button>` : ''}
         ${source ? skillButtons(skill) : ''}
       </section>
 
       <section class="detail-section detail-doc">
-        <div class="section-heading"><h3>SKILL.md</h3>${docMeta}</div>
+        <div class="section-heading"><h3>SKILL.md</h3>${ui.desktop ? `<button class="text-btn" data-action="open-document">${icon('external', 13)}默认应用打开</button>` : docMeta}</div>
         ${doc}
       </section>
       <section class="detail-section">
@@ -756,6 +766,18 @@ export function renderModal(snapshot, ui) {
     const title = modal.entry.name;
     return modalShell(modalHead('Discover · 上游预览', title) + renderDiscoverPreview(modal), { label: title, wide: true });
   }
+  if (modal.type === 'activate') return renderActivation(snapshot, modal);
+  if (modal.type === 'about') {
+    return modalShell(`${modalHead('About', 'Skillberth')}
+      <div class="modal-body">
+        <div class="path-pair"><img width="44" height="44" src="/assets/favicon.svg" alt="">
+          <div><strong>${ui.desktop ? 'macOS 桌面版' : '浏览器版'} · ${esc(ui.version)}</strong>
+          <div class="quiet">本地 Agent Skills 管理工具</div></div>
+        </div>
+        <p class="quiet">Hub · ${esc(snapshot.hub)}</p>
+        <button class="text-btn" data-action="copy-path">复制 Hub 路径</button>
+      </div>`, { label: '关于 Skillberth' });
+  }
   if (modal.type === 'plugins') return renderPlugins(modal.plugins);
   if (modal.type === 'backups') return renderBackups(snapshot, modal);
   if (modal.type === 'adopt') return renderAdoptModal(snapshot, modal);
@@ -767,6 +789,34 @@ export function renderModal(snapshot, ui) {
   if (modal.type === 'report') return renderReportModal(modal);
   if (modal.type === 'help') return renderHelpModal();
   return '';
+}
+
+function renderActivation(snapshot, modal) {
+  const { rels, errors = [] } = modal;
+  const options = snapshot.targets.map((t) => {
+    const done = rels.every((rel) => snapshot.skills.some((sk) => sk.rel === rel && sk.enabled.includes(t.id)));
+    return `<label class="activation-option">
+      <input type="checkbox" name="targets" value="${esc(t.id)}" ${t.missing || done ? 'disabled' : ''}
+        ${!done && modal.selected?.includes(t.id) ? 'checked' : ''}>
+      ${targetIcon(t.label)}${esc(t.label)}
+      ${t.missing || done ? `<span class="quiet">${done ? '已启用' : '目录不存在'}</span>` : ''}
+    </label>`;
+  }).join('');
+  return modalShell(`${modalHead('Import', '已导入 Hub')}
+    <div class="modal-body">
+      <div class="activation-names">${rels.map(esc).join('、')}</div>
+      <p class="modal-lede">为${rels.length > 1 ? `这 ${rels.length} 个 Skill` : '该 Skill'}选择启用的 Target，也可以稍后在 Skills 中设置。</p>
+      <form data-form="activate">
+        <div class="activation-options">${options}</div>
+        <p class="quiet">Codex 和 Antigravity 也会读取 Agents，重复启用可能重复加载。</p>
+        ${errors.length ? `<p role="alert" class="form-error">已保留导入的 Skill。以下链接启用失败，可重试。</p>
+          <div class="activation-names">${errors.map(esc).join('<br>')}</div>` : ''}
+        <div class="modal-foot">
+          <button class="btn btn-ghost" type="button" data-action="close-modal" data-autofocus>稍后设置</button>
+          <button class="btn btn-primary" type="submit" ${errors.length ? '' : 'disabled'}>${errors.length ? '重试启用' : '确认启用'}</button>
+        </div>
+      </form>
+    </div>`, { label: '为新导入的 Skill 启用 Target' });
 }
 
 function renderPlugins(plugins) {
@@ -960,7 +1010,7 @@ function renderCloneModal(modal) {
   return modalShell(
     `${modalHead('Import', '从 Git 导入 Skill')}
     <div class="modal-body">
-      <p class="modal-lede">给出一个明确的 Git URL。Skillberth 会浅克隆它，识别根目录或一级子目录里的 SKILL.md，然后导入为 Hub 里的普通目录并记录 Upstream。</p>
+      <p class="modal-lede">浏览公开 HTTPS 仓库，再选择需要的 Skill。整仓导入仅识别根目录或一级子目录里的 SKILL.md。</p>
       <form data-form="clone" id="clone-form">
         <label class="field-label" for="clone-url">Git URL</label>
         <input id="clone-url" name="url" type="text" inputmode="url" value="${esc(modal.url ?? '')}" placeholder="https://github.com/user/my-skills.git" data-autofocus autocomplete="off" spellcheck="false">
@@ -968,7 +1018,8 @@ function renderCloneModal(modal) {
         ${modal.error ? `<p class="form-error">${icon('alert', 14)} ${esc(modal.error)}</p>` : ''}
         <div class="modal-foot">
           <button class="btn btn-ghost" type="button" data-action="close-modal">取消</button>
-          <button class="btn btn-primary" type="submit">${icon('arrowRight', 15)}<span>Clone 并导入</span></button>
+          <button class="btn btn-ghost" type="button" data-action="clone-all">整仓 Clone 导入</button>
+          <button class="btn btn-primary" type="submit">${icon('branch', 15)}浏览并选择</button>
         </div>
       </form>
     </div>`,

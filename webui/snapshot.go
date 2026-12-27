@@ -1,8 +1,6 @@
 package webui
 
 import (
-	"bytes"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,8 +10,6 @@ import (
 	"time"
 
 	"github.com/BubbleBubbleIce/skillsend/core"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/extension"
 )
 
 // Snapshot is the browser-friendly projection of core.State. The JSON shape
@@ -85,11 +81,12 @@ type ChangeView struct {
 
 // DetailResponse is the readable SKILL.md payload for the inspector.
 type DetailResponse struct {
-	Rel       string `json:"rel"`
-	Content   string `json:"content"`
-	HTML      string `json:"html"`
-	Bytes     int    `json:"bytes"`
-	UpdatedAt string `json:"updatedAt"`
+	Unavailable string `json:"unavailable,omitempty"`
+	Rel         string `json:"rel"`
+	Content     string `json:"content"`
+	HTML        string `json:"html"`
+	Bytes       int    `json:"bytes"`
+	UpdatedAt   string `json:"updatedAt"`
 }
 
 // DiffResponse carries one read-only hub diff.
@@ -97,8 +94,6 @@ type DiffResponse struct {
 	Path string `json:"path"`
 	Diff string `json:"diff"`
 }
-
-var markdownRenderer = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 func enabledTargets(sk core.Skill, targets []core.Target) []string {
 	enabled := make([]string, 0, len(targets))
@@ -249,32 +244,30 @@ func (s *Server) handleSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Hub 中找不到这个 Skill")
 		return
 	}
-	skillPath := filepath.Join(st.Hub, filepath.FromSlash(sk.Rel), "SKILL.md")
-	data, err := os.ReadFile(skillPath)
+	root, err := openSkillRoot(st.Hub, sk.Rel)
 	if err != nil {
-		if os.IsNotExist(err) {
-			writeError(w, http.StatusNotFound, "这个 Skill 没有 SKILL.md")
-			return
-		}
-		fail(w, http.StatusInternalServerError, err)
+		failOperation(w, err)
 		return
 	}
-	rendered, err := renderMarkdown(stripFrontmatter(string(data)))
+	defer root.Close()
+	info, err := root.Lstat("SKILL.md")
 	if err != nil {
-		fail(w, http.StatusInternalServerError, err)
+		failOperation(w, err)
 		return
 	}
-	updated := ""
-	info, statErr := os.Stat(skillPath)
-	if statErr == nil {
-		updated = info.ModTime().UTC().Format(time.RFC3339)
+	data, err := readSkillFile(root, "SKILL.md")
+	view, err := previewFile("SKILL.md", data, err)
+	if err != nil {
+		failOperation(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, DetailResponse{
-		Rel:       sk.Rel,
-		Content:   string(data),
-		HTML:      rendered,
-		Bytes:     len(data),
-		UpdatedAt: updated,
+		Rel:         sk.Rel,
+		Content:     view.Content,
+		HTML:        view.HTML,
+		Unavailable: view.Unavailable,
+		Bytes:       int(info.Size()),
+		UpdatedAt:   info.ModTime().UTC().Format(time.RFC3339),
 	})
 }
 
@@ -344,12 +337,4 @@ func stripFrontmatter(content string) string {
 		}
 	}
 	return content
-}
-
-func renderMarkdown(content string) (string, error) {
-	var buf bytes.Buffer
-	if err := markdownRenderer.Convert([]byte(content), &buf); err != nil {
-		return "", fmt.Errorf("render SKILL.md: %w", err)
-	}
-	return buf.String(), nil
 }

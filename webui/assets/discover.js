@@ -22,7 +22,7 @@ export function renderDiscover(filters) {
   const remote = feeds.filter((feed) => feed.url);
   const sourceSummary = remote.length
     ? remote.map((f) => esc(f.name) + ' · ' + (f.fetchedAt ? timeAgo(f.fetchedAt) + '刷新' : '尚未刷新')).join('　')
-    : feeds.some((f) => f.name === 'builtin') ? '内置精选随版本更新 · 添加索引源' : '添加索引源';
+    : feeds.some((f) => f.name === 'builtin') ? '内置精选随版本更新' : '暂无启用的索引源';
   const errors = feeds.filter((feed) => feed.lastError);
   return `<div class="discover-toolbar">
     <label class="search-box">${icon('search', 16)}
@@ -37,16 +37,12 @@ export function renderDiscover(filters) {
   <details class="discover-feeds quiet">
     <summary>${sourceSummary}</summary>
     ${remote.map((f) => `<p>${esc(f.name)} · <code>${esc(f.url)}</code></p>`).join('')}
-    在 Hub 根目录的 <code>feeds.toml</code> 中添加订阅，替换示例地址后点击「重新扫描」，再点击「刷新索引」。
-    <pre>[[feeds]]
-name = "team"
-url = "https://example.com/skills.json"
-enabled = true</pre>
+    <button class="text-btn" data-action="manage-feeds">管理订阅</button> · 配置保存在 Hub 的 <code>feeds.toml</code>
   </details>
   ${errors.map((f) => `<div role="alert" class="callout tone-warn">${icon('alert', 14)}<span>${esc(feedName(f.name))} · ${esc(f.lastError)}${f.fetchedAt ? '（显示本地缓存）' : ''}</span></div>`).join('')}
   ${imported ? `<div class="discover-success callout tone-ok">
-    <span>已将 <strong>${esc(imported)}</strong> 导入 Hub，未新增 Target 链接。</span>
-    <button class="text-btn" data-action="inspect-skill" data-skill="${esc(imported)}">在 Skills 中启用</button>
+    <span>已将 <strong>${esc(imported)}</strong> 导入 Hub。</span>
+    <button class="text-btn" data-action="inspect-skill" data-skill="${esc(imported)}">在 Skills 中查看</button>
     <button class="text-btn" data-action="nav" data-tab="hub">去 Hub 审阅</button>
   </div>` : ''}
   <div id="discover-results">${renderDiscoverResults(filters)}</div>`;
@@ -112,6 +108,10 @@ export function renderDiscoverPreview({ entry, preview, error }) {
           <span class="quiet">${fmtBytes(file.bytes)}</span>
         </div>`).join('')}</div>
       </details>
+      <div class="skill-file-tools">
+        <button class="text-btn" data-action="remote-files">${icon('folder', 14)}浏览文件</button>
+        ${entry.source.startsWith('https://') ? `<button class="text-btn" data-action="browse-repo">${icon('branch', 14)}浏览同仓 Skill</button>` : ''}
+      </div>
       <h3 class="quiet">SKILL.md 原文</h3>
       <pre class="discover-body"><code>${esc(preview.body)}</code></pre>` : error ? '' : '<p role="status">正在联网读取上游…</p>'}
   </div>
