@@ -10,11 +10,15 @@ CLI/TUI 是一个 Go + Bubble Tea 单二进制，冷启动几十毫秒。另有�
 
 ## 它不做的事
 
-**不接管 skill registry。** 搜索、版本解析和 `npx skills` / `gh skill` 的安装流程仍交给对应工具。Skillberth 可以在 Hub 页接收一个明确的 GitHub/Git URL，将其 clone 并导入 hub。
+**不接管 skill registry。** 远程市场搜索、版本解析和 `npx skills` / `gh skill` 的安装流程仍交给对应工具。Skillberth 支持从已知 Git URL 导入仓库，或在 Discover 中搜索本地索引并单独导入一个 Skill。
 
 目标目录固定为 Agents、Claude、Codex、Antigravity 四个，不做配置化扩展（ADR-0001）。
 
 ## 安装
+
+**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.3.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.3.0/Skillberth_0.3.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。[发布页](https://github.com/BubbleBubbleIce/skillsend/releases/tag/v0.3.0)也提供 ZIP 和 SHA-256 校验值。
+
+### 命令行与终端版
 
 **方式一：下载预编译二进制**（推荐，不需要 Go）。从 [Releases](https://github.com/BubbleBubbleIce/skillsend/releases) 取对应平台的包：
 
@@ -109,6 +113,7 @@ npm run build
 - **Skills**：搜索与筛选、按 Target 开关直链、阅读 SKILL.md、编辑 Upstream、预览差异、单项更新、删除 Skill、检查/更新全部、从 Git 导入。
 - **Targets**：反向审计每一条目，收编外部实体目录，移除外部链接/断链；真实目录与外部内容仍需显式确认。
 - **Hub**：未提交文件列表、逐文件 diff、带提交范围确认的 commit 弹窗、pull/push、Upstream 追踪与更新报告。
+- **Discover** 从内置精选和自定义索引中查找、预览和导入单个 Skill，见下方使用说明。
 - **Codex 插件**：顶部工具栏按需读取 `$CODEX_HOME`（默认 `~/.codex`）中的用户配置和插件缓存。可查看附带的 Skills 并切换整个插件，保存后重启 Codex。仅修改已有的 `[plugins."名称@来源"]` 下的 `enabled` 布尔值。仅有远程安装标记的插件只读，缓存有多个版本时不猜测当前 Skills。插件不参与 Hub 收编、更新或链接。
 - **备份管理**：从任一页面的顶部工具栏查看、恢复或删除当前 Hub 的备份。
 
@@ -121,6 +126,27 @@ skillsend ui --addr 127.0.0.1:49856
 ```
 
 它只监听回环地址并校验 Host、自定义请求头与 `Content-Type`，不会暴露到局域网。`skillsend` 默认入口仍是 TUI；`skillsend ui` 与桌面版适合作为图形界面的开发/排障入口。首次启动若没有有效 Hub 配置，界面内会显示设置页。
+
+### 发现并导入一个 Skill（v0.3.0）
+
+在桌面或浏览器中按 `4` 打开 **Discover**，再按 `/` 搜索。内置清单随应用更新，关键词、索引源、标签和状态筛选都在本地完成。
+
+1. 选择条目后，应用会联网读取 Git 仓库。首次预览会在 Hub 外缓存整个裸仓。核对来源、分支、目录、提交、`SKILL.md` 原文和文件列表。脚本标记只作提示，请自行审阅来源与内容。
+2. 点击「导入到 Hub」。即使仓库里有多个 Skill，应用也只会把选中的子目录放到 `Hub/<名称>` 并记录 Upstream。上游提交或索引条目变化后需重新预览。已有同名内容会阻止导入。
+3. 前往 Skills 选择要启用的 Target，或去 Hub 检查变更。导入不会执行 Skill 脚本、创建 Target 链接或自动提交。
+
+![Skillberth Discover 界面](docs/images/discover.png)
+
+团队可在 Hub 根目录的 `feeds.toml` 中订阅可信的静态 JSON 清单。把示例 URL 换成自己的地址，点击「重新扫描」后在 Discover 里选择「刷新索引」。刷新失败仍可浏览上一次成功的缓存。配置文件随 Hub 同步，请勿放入令牌或其他凭据。
+
+```toml
+[[feeds]]
+name = "team"
+url = "https://example.com/skills-catalog.json"
+enabled = true
+```
+
+参见[索引格式与导入规则](docs/discover-plan.md)和[内置清单](core/catalog.json)。如需关闭内置精选，在首个 `[[feeds]]` 之前设置 `builtin = false`。
 
 ## TUI
 
