@@ -20,6 +20,16 @@ var (
 )
 
 func main() {
+	// `skillsend` keeps opening the TUI. The browser UI is an explicit second
+	// shell: `skillsend ui`.
+	if len(os.Args) > 1 && os.Args[1] == "ui" {
+		if err := runUI(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "skillsend ui:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -129,7 +139,7 @@ func (m setupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m setupModel) View() string {
-	out := "⚔ SKILLSEND — first run\n\n"
+	out := "⚔ SKILLBERTH — first run\n\n"
 	out += "Where do your skills live? This folder (a git repo) becomes the\n"
 	out += "hub: the single source of truth that gets linked into\n"
 	out += "  " + fmt.Sprint(DefaultTargets()) + "\n\n"
