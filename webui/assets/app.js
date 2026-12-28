@@ -731,6 +731,8 @@ async function handleAction(el) {
         ? snapshot.skills.find((sk) => sk.rel === ui.selectedRel).upstream : {}));
     case 'remote-files':
       return openFiles({ entry: ui.modal.entry, preview: ui.modal.preview });
+    case 'read-skill':
+      return openFiles({ rel: el.dataset.skill, documentOnly: true });
     case 'local-files': {
       const rel = ui.selectedRel;
       return openFiles({ rel, onReveal: ui.desktop ? () => desktop('reveal', rel) : undefined });

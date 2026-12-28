@@ -49,36 +49,39 @@ export function renderSource(path, text) {
   return `<pre class="file-source"><span aria-hidden="true">${numbers}</span><code>${code}</code></pre>`;
 }
 
-export async function openFiles({ rel, entry, preview, onReveal }) {
+export async function openFiles({ rel, entry, preview, onReveal, documentOnly = false }) {
   const title = rel || entry.name;
   const origin = rel ? 'Hub' : `上游 · ${preview.head.slice(0, 10)}`;
   const dialog = document.createElement('dialog');
-  dialog.className = 'file-reader';
-  dialog.setAttribute('aria-label', title + ' 文件');
+  dialog.className = documentOnly ? 'file-reader skill-reader' : 'file-reader';
+  dialog.setAttribute('aria-label', title + (documentOnly ? ' 的 SKILL.md' : ' 文件'));
+  const controls = `
+    <button class="btn btn-quiet btn-small" data-mode hidden></button>
+    <button class="btn btn-ghost btn-small" data-copy hidden>复制原文</button>`;
+  const contentPane = `<div class="file-page" tabindex="0" role="region" aria-label="文件内容" ${documentOnly ? 'autofocus' : ''}></div>`;
   dialog.innerHTML = `
     <header>
-      ${icon('folder', 17)}
+      ${icon(documentOnly ? 'book' : 'folder', 17)}
       <strong title="${esc(title)}">${esc(title)}</strong>
-      <span class="quiet">${esc(origin)} · 只读</span>
+      <span class="quiet">${documentOnly ? 'SKILL.md' : esc(origin)} · 只读</span>
       <div class="file-actions">
+        ${documentOnly ? controls : ''}
         ${onReveal ? `<button class="btn btn-small btn-quiet" data-reveal>${icon('external', 14)} 在 Finder 中显示</button>` : ''}
-        <button class="icon-btn" data-close aria-label="关闭文件浏览" autofocus>${icon('x')}</button>
+        <button class="icon-btn" data-close aria-label="关闭文件浏览" title="关闭 (Esc)" ${documentOnly ? '' : 'autofocus'}>${icon('x')}</button>
       </div>
     </header>
     <div class="file-notice" role="alert" hidden></div>
+    ${documentOnly ? contentPane : `
     <div class="file-layout">
       <nav aria-label="文件列表"></nav>
       <section>
         <div class="file-toolbar">
           <strong></strong><span class="quiet" data-size></span>
-          <div class="file-actions">
-            <button class="btn btn-quiet btn-small" data-mode hidden></button>
-            <button class="btn btn-ghost btn-small" data-copy hidden>复制原文</button>
-          </div>
+          <div class="file-actions">${controls}</div>
         </div>
-        <div class="file-page" tabindex="0" role="region" aria-label="文件内容"></div>
+        ${contentPane}
       </section>
-    </div>`;
+    </div>`}`;
   const find = (selector) => dialog.querySelector(selector);
   const nav = find('nav');
   const pathLabel = find('.file-toolbar strong');
@@ -112,10 +115,12 @@ export async function openFiles({ rel, entry, preview, onReveal }) {
     controller.abort();
     controller = new AbortController();
     const { signal } = controller;
-    nav.querySelector('[aria-current]')?.removeAttribute('aria-current');
-    button.setAttribute('aria-current', 'true');
-    pathLabel.title = pathLabel.textContent = file.path;
-    find('[data-size]').textContent = fmtBytes(file.bytes);
+    if (button) {
+      nav.querySelector('[aria-current]')?.removeAttribute('aria-current');
+      button.setAttribute('aria-current', 'true');
+      pathLabel.title = pathLabel.textContent = file.path;
+      find('[data-size]').textContent = fmtBytes(file.bytes);
+    }
     mode.hidden = copy.hidden = true;
     message('正在读取…');
     if (file.bytes > 1024 * 1024) {
@@ -135,14 +140,24 @@ export async function openFiles({ rel, entry, preview, onReveal }) {
         message(unavailable);
         return;
       }
+      if (!content) {
+        message('这个文件是空的。');
+        return;
+      }
+      const positions = { reading: 0, source: 0 };
       function display(reading) {
+        const view = reading ? 'reading' : 'source';
         mode.hidden = !html;
         mode.textContent = reading ? '查看原文' : '阅读视图';
-        mode.onclick = () => display(!reading);
+        mode.onclick = () => {
+          positions[view] = page.scrollTop;
+          display(!reading);
+        };
         page.innerHTML = reading
           ? `<article class="prose">${html}</article>`
           : renderSource(file.path, content);
-        page.scrollTop = page.scrollLeft = 0;
+        page.scrollLeft = 0;
+        page.scrollTop = positions[view];
       }
       display(Boolean(html));
       copy.hidden = false;
@@ -160,6 +175,7 @@ export async function openFiles({ rel, entry, preview, onReveal }) {
     }
   }
 
+  if (documentOnly) return select({ path: 'SKILL.md' });
   message('正在读取文件列表…');
   try {
     const files = preview ? preview.files : await load({ rel });

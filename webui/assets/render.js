@@ -326,7 +326,10 @@ function renderSkillRow(snapshot, ui, skill) {
     <span class="skill-mark ${markTone(skill.rel)}">${esc(initials(skill.label))}</span>
     <div class="skill-main">
       <div class="skill-title-row">
-        <span class="skill-title">${esc(skill.label)}</span>
+        <button class="read-skill" data-action="read-skill" data-skill="${esc(skill.rel)}" aria-haspopup="dialog"
+          aria-label="阅读 ${esc(skill.label)} 的 SKILL.md" title="阅读 SKILL.md">
+          <span class="skill-title">${esc(skill.label)}</span>${icon('book', 14)}
+        </button>
         ${item.group ? `<span class="mini-badge tone-info org-label">${esc(item.group)}</span>` : ''}
         ${badges.join('')}
       </div>
@@ -420,7 +423,11 @@ export function renderInspectorInner(snapshot, ui, detail) {
     ? `<span>${fmtBytes(detail.data.bytes)}${detail.data.updatedAt ? ` · ${timeAgo(detail.data.updatedAt)}` : ''}</span>`
     : '';
 
-  return `<div class="inspector-head"><span class="eyebrow">Inspector</span>${close}</div>
+  return `<div class="inspector-head">
+      <span class="eyebrow">Inspector</span>
+      <button class="text-btn" data-action="read-skill" data-skill="${esc(skill.rel)}" aria-haspopup="dialog">${icon('book', 14)}阅读 SKILL.md</button>
+      ${close}
+    </div>
     <div class="inspector-scroll" id="inspector-scroll">
       <div class="identity">
         <span class="skill-mark skill-mark-large ${markTone(skill.rel)}">${esc(initials(skill.label))}</span>

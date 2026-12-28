@@ -12,7 +12,7 @@
   color: var(--ink);
   font-size: 13px;
 }
-.file-reader[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+.file-reader[open] { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
 .file-reader::backdrop { background: var(--backdrop); }
 .file-reader .file-notice {
   background: var(--danger-bg);
@@ -96,6 +96,23 @@
 .file-comment { color: var(--ink-3); font-style: italic; }
 .file-keyword { color: var(--danger); }
 .file-literal { color: var(--accent-strong); }
+
+.skill-reader { width: min(860px, 94vw); }
+.skill-reader > .file-page { grid-row: 3; }
+.skill-reader .file-page > :is(.prose, .file-source) {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: clamp(18px, 4vw, 36px) clamp(18px, 4vw, 32px) 48px;
+}
+.skill-reader .prose { color: var(--ink); font-size: 15px; line-height: 1.8; }
+.skill-reader .prose blockquote { color: var(--ink-2); }
+.skill-reader .prose blockquote > :last-child { margin-bottom: 0; }
+.skill-reader .prose h1 { font-size: 26px; }
+.skill-reader .prose h2 { font-size: 21px; }
+.skill-reader .prose h3 { font-size: 17px; }
+.skill-reader .prose :is(pre, table), .skill-reader .file-source { font-size: 13px; }
+.skill-reader .file-source > span { display: none; }
+.skill-reader .file-source code { padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 660px) {
   .file-reader > header .quiet, .file-toolbar .quiet { display: none; }

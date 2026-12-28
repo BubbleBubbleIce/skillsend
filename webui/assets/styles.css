@@ -1047,6 +1047,21 @@ kbd {
   min-width: 0;
 }
 
+.read-skill {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  gap: 6px;
+  color: var(--ink-3);
+  border-radius: 4px;
+}
+
+.read-skill:is(:hover, :focus-visible),
+.read-skill:is(:hover, :focus-visible) .skill-title {
+  color: var(--accent-strong);
+}
+
 .skill-title {
   overflow: hidden;
   color: var(--ink);
@@ -1240,8 +1255,11 @@ kbd {
   margin: 0;
 }
 
+.inspector-head .text-btn { margin-left: auto; }
+
 .inspector-close {
   display: none;
+  margin-left: 12px;
 }
 
 .inspector-scroll {
