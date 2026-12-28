@@ -16,7 +16,7 @@ CLI/TUI 是一个 Go + Bubble Tea 单二进制，冷启动几十毫秒。另有�
 
 ## 安装
 
-**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.5.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.5.0/Skillberth_0.5.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。
+**macOS 桌面版**适用于 Apple Silicon 和 macOS 12 及以上版本。[下载 Skillberth v0.6.0 安装镜像](https://github.com/BubbleBubbleIce/skillsend/releases/download/v0.6.0/Skillberth_0.6.0_aarch64.dmg)，打开后将 Skillberth 拖入 Applications。桌面版使用临时签名，未经 Apple 公证，首次打开时可能受到系统拦截。
 
 ### 命令行与终端版
 
@@ -109,6 +109,12 @@ skillsend ui --addr 127.0.0.1:49856
 ```
 
 它只监听回环地址并校验 Host、自定义请求头与 `Content-Type`，不会暴露到局域网。`skillsend` 默认入口仍是 TUI；`skillsend ui` 与桌面版适合作为图形界面的开发/排障入口。首次启动若没有有效 Hub 配置，界面内会显示设置页。
+
+### 阅读 Skill（v0.6.0）
+
+在 **Skills** 列表点击名称或旁边的书本图标，直接阅读 `SKILL.md`。点「查看原文」可查看包含文件头的完整 Markdown，点「复制原文」可复制全文。在正文和原文之间切换时，两个视图各自保留滚动位置。按 Esc 关闭并返回列表。
+
+点击行内的描述可打开管理详情，顶部也有「阅读 SKILL.md」入口。需要查看同目录的其他文件时，选择「浏览文件」。
 
 ### 个人整理与场景切换（v0.5.0）
 
